@@ -112,10 +112,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -295,7 +299,23 @@ fun EditorScreen(
     } else null
     val playingAudioId = if (state.audioState.isPlaying) state.audioState.activeClipId else null
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    var rootOriginX by remember { mutableFloatStateOf(0f) }
+    var rootOriginY by remember { mutableFloatStateOf(0f) }
+    val toolButtonBounds = remember { HashMap<String, Rect>() }
+    val reportAnchorBounds: (String, Rect) -> Unit = { key, rect ->
+        toolButtonBounds[key] = rect
+    }
+    var activePopoverAnchorKey by remember { mutableStateOf("") }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                val p = coords.positionInRoot()
+                rootOriginX = p.x
+                rootOriginY = p.y
+            }
+    ) {
         val density = LocalDensity.current
         val layoutTier = when {
             maxWidth < 500.dp -> EditorLayoutTier.PHONE
@@ -475,6 +495,7 @@ fun EditorScreen(
         val handleSelectPenSlot: (Int) -> Unit = { idx ->
             val alreadyActive = state.activeTool == EditorTool.PEN && state.preferences.activePenSlotIndex == idx
             if (alreadyActive) {
+                activePopoverAnchorKey = "pen_$idx"
                 showPenPopover = !showPenPopover
                 showEraserPopover = false
                 showTapePopover = false
@@ -491,6 +512,7 @@ fun EditorScreen(
         val handleSelectTool: (EditorTool) -> Unit = { tool ->
             when {
                 tool == EditorTool.ERASER && state.activeTool == EditorTool.ERASER -> {
+                    activePopoverAnchorKey = "eraser"
                     showEraserPopover = !showEraserPopover
                     showPenPopover = false
                     showTapePopover = false
@@ -498,6 +520,7 @@ fun EditorScreen(
                     showRecentPhotosPopover = false
                 }
                 tool == EditorTool.TAPE && state.activeTool == EditorTool.TAPE -> {
+                    activePopoverAnchorKey = "tape"
                     showTapePopover = !showTapePopover
                     showPenPopover = false
                     showEraserPopover = false
@@ -520,6 +543,7 @@ fun EditorScreen(
         }
         val handleOpenQuickPhotos: () -> Unit = {
             pendingInsertWorld = canvasViewRef?.getCurrentCenterWorld() ?: Vec2(320f, 240f)
+            activePopoverAnchorKey = "photos"
             showRecentPhotosPopover = !showRecentPhotosPopover
             showPenPopover = false
             showEraserPopover = false
@@ -544,6 +568,7 @@ fun EditorScreen(
                 onOpenInsert = handleOpenInsert,
                 onToggleFingerWrite = { viewModel.toggleFingerWriting() },
                 onToggleCollapsed = { viewModel.togglePhoneToolbarCollapsed() },
+                onReportAnchorBounds = reportAnchorBounds,
                 modifier = Modifier
                     .align(if (state.phoneToolbarCollapsed) Alignment.BottomStart else Alignment.BottomCenter)
                     .navigationBarsPadding()
@@ -678,13 +703,16 @@ fun EditorScreen(
                     isResizingToolbar = false
                     viewModel.updateToolbarTransform(scale = liveToolbarScale)
                 },
-                onToggleScalePopover = {
-                    showToolbarScalePopover = !showToolbarScalePopover
+                onToggleScalePopover = { anchorKey ->
+                    val togglingSame = showToolbarScalePopover && activePopoverAnchorKey == anchorKey
+                    activePopoverAnchorKey = anchorKey
+                    showToolbarScalePopover = !togglingSame
                     showRecentPhotosPopover = false
                     showPenPopover = false
                     showEraserPopover = false
                     showTapePopover = false
                 },
+                onReportAnchorBounds = reportAnchorBounds,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .offset { IntOffset(clampedToolbarX.roundToInt(), clampedToolbarY.roundToInt()) }
@@ -803,13 +831,55 @@ fun EditorScreen(
             )
         }
 
-        // Lasso Mode Quick Switch & One-Tap Select-All-To-Move Bar
+        // Lasso Mode Quick Switch & One-Tap Select-All-To-Move Bar (anchored directly near Lasso button / toolbar)
         val topBannerOffset = when {
-            state.isFocusMode -> if (isPhoneLayout) 14.dp else 72.dp
-            isPhoneLayout -> 64.dp
+            state.isFocusMode -> if (isPhoneLayout || isToolbarVertical) 14.dp else 72.dp
+            isPhoneLayout || isToolbarVertical -> 64.dp
             else -> 128.dp
         }
         if (state.activeTool == EditorTool.LASSO) {
+            var lassoBarW by remember { mutableIntStateOf(0) }
+            var lassoBarH by remember { mutableIntStateOf(0) }
+            val lassoAnchorModifier = if (isPhoneLayout || isToolbarVertical) {
+                val align = when {
+                    isPhoneLayout -> Alignment.TopCenter
+                    clampedToolbarX + toolbarW * 0.5f < containerWPx * 0.5f -> Alignment.TopStart
+                    else -> Alignment.TopEnd
+                }
+                Modifier
+                    .align(align)
+                    .statusBarsPadding()
+                    .padding(top = topBannerOffset, start = 12.dp, end = 12.dp)
+                    .widthIn(max = maxWidth - 24.dp)
+            } else {
+                val gapPx = with(density) { 8.dp.toPx() }
+                val lassoRaw = toolButtonBounds["lasso"]
+                val anchorCx = lassoRaw?.let { (it.left + it.right) * 0.5f - rootOriginX }
+                    ?: (clampedToolbarX + toolbarW * 0.5f)
+                val estW = if (lassoBarW > 0) lassoBarW.toFloat() else with(density) { 360.dp.toPx() }.coerceAtMost(containerWPx - marginPx * 2f)
+                val estH = if (lassoBarH > 0) lassoBarH.toFloat() else with(density) { 44.dp.toPx() }
+                val safeMaxX = (containerWPx - estW - marginPx).coerceAtLeast(marginPx)
+                val safeMinY = statusBarPx + marginPx
+                val safeMaxY = (containerHPx - estH - marginPx).coerceAtLeast(safeMinY)
+                val px = (anchorCx - estW * 0.5f).coerceIn(marginPx, safeMaxX)
+                val barBottom = max(lassoRaw?.let { it.bottom - rootOriginY } ?: 0f, clampedToolbarY + toolbarH)
+                val barTop = lassoRaw?.let { min(it.top - rootOriginY, clampedToolbarY) } ?: clampedToolbarY
+                val belowY = barBottom + gapPx
+                val aboveY = barTop - estH - gapPx
+                val py = if (belowY + estH <= containerHPx - marginPx || aboveY < safeMinY) {
+                    belowY.coerceIn(safeMinY, safeMaxY)
+                } else {
+                    aboveY.coerceIn(safeMinY, safeMaxY)
+                }
+                Modifier
+                    .align(Alignment.TopStart)
+                    .offset { IntOffset(px.roundToInt(), py.roundToInt()) }
+                    .onSizeChanged {
+                        lassoBarW = it.width
+                        lassoBarH = it.height
+                    }
+                    .widthIn(max = maxWidth - 16.dp)
+            }
             LassoModeBar(
                 lassoMode = state.preferences.lassoMode,
                 isPaged = doc.mode == NoteMode.PAGED,
@@ -823,11 +893,7 @@ fun EditorScreen(
                     viewModel.clearLassoSelection()
                     viewModel.selectTool(EditorTool.PEN)
                 },
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = topBannerOffset)
-                    .widthIn(max = maxWidth - 16.dp)
+                modifier = lassoAnchorModifier
             )
         }
 
@@ -1068,78 +1134,95 @@ fun EditorScreen(
         }
 
         val activePopoverKey = when {
-            showPenPopover -> "pen"
-            showEraserPopover -> "eraser"
-            showTapePopover -> "tape"
-            showRecentPhotosPopover -> "photos"
-            showToolbarScalePopover -> "scale"
+            showPenPopover -> "pen:$activePopoverAnchorKey"
+            showEraserPopover -> "eraser:$activePopoverAnchorKey"
+            showTapePopover -> "tape:$activePopoverAnchorKey"
+            showRecentPhotosPopover -> "photos:$activePopoverAnchorKey"
+            showToolbarScalePopover -> "scale:$activePopoverAnchorKey"
             else -> "none"
         }
-        val activePopoverDefaultWDp = when (activePopoverKey) {
-            "pen" -> 272.dp
-            "eraser" -> 244.dp
-            "tape" -> 248.dp
-            "photos" -> 288.dp
-            "scale" -> 244.dp
+        val activePopoverDefaultWDp = when {
+            showPenPopover -> 272.dp
+            showEraserPopover -> 244.dp
+            showTapePopover -> 248.dp
+            showRecentPhotosPopover -> 288.dp
+            showToolbarScalePopover -> 244.dp
             else -> 264.dp
         }
         var popoverW by remember(activePopoverKey) { mutableIntStateOf(0) }
         var popoverH by remember(activePopoverKey) { mutableIntStateOf(0) }
         val popoverMaxHeight = (maxHeight * 0.54f).coerceAtLeast(180.dp)
-        val popoverAnchorModifier = if (isPhoneLayout) {
-            Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(horizontal = 10.dp, vertical = 8.dp)
-                .padding(bottom = phoneBottomDockOffset)
-                .widthIn(max = (maxWidth - 20.dp).coerceAtLeast(220.dp))
-                .heightIn(max = popoverMaxHeight)
-        } else {
-            val gapPx = with(density) { 8.dp.toPx() }
-            val maxAllowedW = (containerWPx - marginPx * 2f).coerceAtLeast(200f)
-            val defaultWPx = with(density) { activePopoverDefaultWDp.toPx() }.coerceAtMost(maxAllowedW)
-            val estW = if (popoverW > 0) popoverW.toFloat() else defaultWPx
-            val estH = if (popoverH > 0) popoverH.toFloat() else with(density) { 175.dp.toPx() }
-            val safeMinX = marginPx
-            val safeMaxX = (containerWPx - estW - marginPx).coerceAtLeast(safeMinX)
-            val safeMinY = statusBarPx + marginPx
-            val safeMaxY = (containerHPx - estH - marginPx).coerceAtLeast(safeMinY)
-            val tbCenterX = clampedToolbarX + toolbarW * 0.5f
-            val tbCenterY = clampedToolbarY + toolbarH * 0.5f
-
-            val (px, py) = when {
-                isToolbarVertical && tbCenterX < containerWPx * 0.5f -> {
-                    val x = (clampedToolbarX + toolbarW + gapPx).coerceIn(safeMinX, safeMaxX)
-                    val y = (tbCenterY - estH * 0.5f).coerceIn(safeMinY, safeMaxY)
-                    x to y
-                }
-                isToolbarVertical -> {
-                    val x = (clampedToolbarX - estW - gapPx).coerceIn(safeMinX, safeMaxX)
-                    val y = (tbCenterY - estH * 0.5f).coerceIn(safeMinY, safeMaxY)
-                    x to y
-                }
-                else -> {
-                    val x = (tbCenterX - estW * 0.5f).coerceIn(safeMinX, safeMaxX)
-                    val belowY = clampedToolbarY + toolbarH + gapPx
-                    val aboveY = clampedToolbarY - estH - gapPx
-                    val y = if (belowY + estH <= containerHPx - marginPx || aboveY < safeMinY) {
-                        belowY.coerceIn(safeMinY, safeMaxY)
-                    } else {
-                        aboveY.coerceIn(safeMinY, safeMaxY)
-                    }
-                    x to y
-                }
-            }
-            Modifier
-                .align(Alignment.TopStart)
-                .offset { IntOffset(px.roundToInt(), py.roundToInt()) }
-                .onSizeChanged {
-                    popoverW = it.width
-                    popoverH = it.height
-                }
-                .widthIn(max = (maxWidth - 20.dp).coerceAtLeast(220.dp))
-                .heightIn(max = popoverMaxHeight)
+        val rawAnchor = toolButtonBounds[activePopoverAnchorKey]
+        val anchorLocal: Rect? = rawAnchor?.let { r ->
+            Rect(
+                left = r.left - rootOriginX,
+                top = r.top - rootOriginY,
+                right = r.right - rootOriginX,
+                bottom = r.bottom - rootOriginY
+            )
         }
+
+        val gapPx = with(density) { 8.dp.toPx() }
+        val maxAllowedW = (containerWPx - marginPx * 2f).coerceAtLeast(200f)
+        val defaultWPx = with(density) { activePopoverDefaultWDp.toPx() }.coerceAtMost(maxAllowedW)
+        val estW = if (popoverW > 0) popoverW.toFloat() else defaultWPx
+        val estH = if (popoverH > 0) popoverH.toFloat() else with(density) { 172.dp.toPx() }
+        val safeMinX = marginPx
+        val safeMaxX = (containerWPx - estW - marginPx).coerceAtLeast(safeMinX)
+        val safeMinY = statusBarPx + marginPx
+        val safeMaxY = (containerHPx - estH - marginPx).coerceAtLeast(safeMinY)
+        val tbCenterX = clampedToolbarX + toolbarW * 0.5f
+        val tbCenterY = clampedToolbarY + toolbarH * 0.5f
+        val anchorCx = anchorLocal?.let { (it.left + it.right) * 0.5f } ?: tbCenterX
+        val anchorCy = anchorLocal?.let { (it.top + it.bottom) * 0.5f } ?: tbCenterY
+
+        val (popoverPx, popoverPy) = when {
+            isPhoneLayout -> {
+                val x = (anchorCx - estW * 0.5f).coerceIn(safeMinX, safeMaxX)
+                val fallbackBottomReserve = with(density) { (phoneBottomDockOffset + 16.dp).toPx() }
+                val aboveDockY = if (anchorLocal != null) {
+                    anchorLocal.top - estH - gapPx
+                } else {
+                    containerHPx - estH - fallbackBottomReserve
+                }
+                val y = aboveDockY.coerceIn(safeMinY, safeMaxY)
+                x to y
+            }
+            isToolbarVertical && tbCenterX < containerWPx * 0.5f -> {
+                val rightEdge = max(anchorLocal?.right ?: 0f, clampedToolbarX + toolbarW)
+                val x = (rightEdge + gapPx).coerceIn(safeMinX, safeMaxX)
+                val y = (anchorCy - estH * 0.5f).coerceIn(safeMinY, safeMaxY)
+                x to y
+            }
+            isToolbarVertical -> {
+                val leftEdge = if (anchorLocal != null) min(anchorLocal.left, clampedToolbarX) else clampedToolbarX
+                val x = (leftEdge - estW - gapPx).coerceIn(safeMinX, safeMaxX)
+                val y = (anchorCy - estH * 0.5f).coerceIn(safeMinY, safeMaxY)
+                x to y
+            }
+            else -> {
+                val x = (anchorCx - estW * 0.5f).coerceIn(safeMinX, safeMaxX)
+                val barBottom = max(anchorLocal?.bottom ?: 0f, clampedToolbarY + toolbarH)
+                val barTop = if (anchorLocal != null) min(anchorLocal.top, clampedToolbarY) else clampedToolbarY
+                val belowY = barBottom + gapPx
+                val aboveY = barTop - estH - gapPx
+                val y = if (belowY + estH <= containerHPx - marginPx || aboveY < safeMinY) {
+                    belowY.coerceIn(safeMinY, safeMaxY)
+                } else {
+                    aboveY.coerceIn(safeMinY, safeMaxY)
+                }
+                x to y
+            }
+        }
+        val popoverAnchorModifier = Modifier
+            .align(Alignment.TopStart)
+            .offset { IntOffset(popoverPx.roundToInt(), popoverPy.roundToInt()) }
+            .onSizeChanged {
+                popoverW = it.width
+                popoverH = it.height
+            }
+            .widthIn(max = (maxWidth - 20.dp).coerceAtLeast(220.dp))
+            .heightIn(max = popoverMaxHeight)
 
         if (showToolbarScalePopover) {
             ToolbarScalePopover(
@@ -2112,7 +2195,8 @@ private fun FloatingToolPill(
     onDragEnd: () -> Unit,
     onScaleLive: (Float) -> Unit,
     onScaleEnd: () -> Unit,
-    onToggleScalePopover: () -> Unit,
+    onToggleScalePopover: (String) -> Unit,
+    onReportAnchorBounds: (String, Rect) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val s = scaleFactor.coerceIn(0.72f, 1.35f)
@@ -2158,6 +2242,7 @@ private fun FloatingToolPill(
             // Draggable iOS Liquid Glass Grab Handle (drag to move anywhere; tap for scale/orientation popover)
             Box(
                 modifier = Modifier
+                    .onGloballyPositioned { onReportAnchorBounds("scale_drag", it.boundsInRoot()) }
                     .size(width = (if (vertical) 36f else 28f * s).dp, height = (if (vertical) 28f * s else 36f * s).dp)
                     .clip(RoundedCornerShape((12f * s).dp))
                     .background(if (isDark) Color(0x1EFFFFFF) else Color(0x88FFFFFF))
@@ -2173,7 +2258,7 @@ private fun FloatingToolPill(
                         )
                     }
                     .pointerInput(Unit) {
-                        detectTapGestures(onTap = { currentOnToggleScalePopover() })
+                        detectTapGestures(onTap = { currentOnToggleScalePopover("scale_drag") })
                     },
                 contentAlignment = Alignment.Center
             ) {
@@ -2194,15 +2279,25 @@ private fun FloatingToolPill(
                     selected = isSelected,
                     isDark = isDark,
                     scaleFactor = s,
+                    modifier = Modifier.onGloballyPositioned { onReportAnchorBounds("pen_$idx", it.boundsInRoot()) },
                     onClick = { onSelectPenSlot(idx) }
                 )
             }
 
             ToolDivider(vertical, isDark, s)
 
-            ToolIconBtn(Icons.Rounded.AutoFixNormal, "橡皮", state.activeTool == EditorTool.ERASER, isDark, s) { onSelectTool(EditorTool.ERASER) }
-            ToolIconBtn(Icons.Rounded.VisibilityOff, "遮挡胶带", state.activeTool == EditorTool.TAPE, isDark, s) { onSelectTool(EditorTool.TAPE) }
-            ToolIconBtn(Icons.Rounded.SelectAll, "框选/圈选", state.activeTool == EditorTool.LASSO, isDark, s) { onSelectTool(EditorTool.LASSO) }
+            ToolIconBtn(
+                Icons.Rounded.AutoFixNormal, "橡皮", state.activeTool == EditorTool.ERASER, isDark, s,
+                modifier = Modifier.onGloballyPositioned { onReportAnchorBounds("eraser", it.boundsInRoot()) }
+            ) { onSelectTool(EditorTool.ERASER) }
+            ToolIconBtn(
+                Icons.Rounded.VisibilityOff, "遮挡胶带", state.activeTool == EditorTool.TAPE, isDark, s,
+                modifier = Modifier.onGloballyPositioned { onReportAnchorBounds("tape", it.boundsInRoot()) }
+            ) { onSelectTool(EditorTool.TAPE) }
+            ToolIconBtn(
+                Icons.Rounded.SelectAll, "框选/圈选", state.activeTool == EditorTool.LASSO, isDark, s,
+                modifier = Modifier.onGloballyPositioned { onReportAnchorBounds("lasso", it.boundsInRoot()) }
+            ) { onSelectTool(EditorTool.LASSO) }
             ToolIconBtn(Icons.Rounded.AutoAwesome, "图形", state.activeTool == EditorTool.SHAPE, isDark, s) { onSelectTool(EditorTool.SHAPE) }
             ToolIconBtn(Icons.Rounded.Hub, "连线", state.activeTool == EditorTool.CONNECTOR, isDark, s) { onSelectTool(EditorTool.CONNECTOR) }
             ToolIconBtn(Icons.Rounded.TextFields, "文本", state.activeTool == EditorTool.TEXT, isDark, s) { onSelectTool(EditorTool.TEXT) }
@@ -2210,8 +2305,12 @@ private fun FloatingToolPill(
             if (!isCompact) {
                 ToolIconBtn(Icons.Rounded.CropFree, "画板", state.activeTool == EditorTool.FRAME, isDark, s) { onSelectTool(EditorTool.FRAME) }
             }
-            ToolIconBtn(Icons.Rounded.PhotoLibrary, "快捷插图", quickPhotosActive, isDark, s, onOpenQuickPhotos)
-            ToolIconBtn(Icons.Rounded.Add, "插入", false, isDark, s, onOpenInsert)
+            ToolIconBtn(
+                Icons.Rounded.PhotoLibrary, "快捷插图", quickPhotosActive, isDark, s,
+                modifier = Modifier.onGloballyPositioned { onReportAnchorBounds("photos", it.boundsInRoot()) },
+                onClick = onOpenQuickPhotos
+            )
+            ToolIconBtn(Icons.Rounded.Add, "插入", false, isDark, s, onClick = onOpenInsert)
             ToolIconBtn(Icons.Rounded.PanTool, "抓手", state.activeTool == EditorTool.HAND, isDark, s) { onSelectTool(EditorTool.HAND) }
 
             ToolDivider(vertical, isDark, s)
@@ -2263,6 +2362,7 @@ private fun FloatingToolPill(
             var dragScaleAccum by remember { mutableFloatStateOf(s) }
             Box(
                 modifier = Modifier
+                    .onGloballyPositioned { onReportAnchorBounds("scale_resize", it.boundsInRoot()) }
                     .size(width = (if (isResizing) 46f else 32f * s).dp, height = (34f * s).dp)
                     .clip(RoundedCornerShape((12f * s).dp))
                     .background(
@@ -2288,7 +2388,7 @@ private fun FloatingToolPill(
                         )
                     }
                     .pointerInput(Unit) {
-                        detectTapGestures(onTap = { currentOnToggleScalePopover() })
+                        detectTapGestures(onTap = { currentOnToggleScalePopover("scale_resize") })
                     },
                 contentAlignment = Alignment.Center
             ) {
@@ -2342,6 +2442,7 @@ private fun PhoneBottomToolDock(
     onOpenInsert: () -> Unit,
     onToggleFingerWrite: () -> Unit,
     onToggleCollapsed: () -> Unit,
+    onReportAnchorBounds: (String, Rect) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val fg = if (isDark) Color(0xFFF2F4F8) else BoundlessColors.InkPrimary
@@ -2399,16 +2500,27 @@ private fun PhoneBottomToolDock(
                     selected = isSelected,
                     isDark = isDark,
                     scaleFactor = s,
+                    modifier = Modifier.onGloballyPositioned { onReportAnchorBounds("pen_$idx", it.boundsInRoot()) },
                     onClick = { onSelectPenSlot(idx) }
                 )
             }
 
             ToolDivider(vertical = false, isDark = isDark, scaleFactor = s)
 
-            ToolIconBtn(Icons.Rounded.AutoFixNormal, "橡皮", state.activeTool == EditorTool.ERASER, isDark, s) { onSelectTool(EditorTool.ERASER) }
-            ToolIconBtn(Icons.Rounded.SelectAll, "框选/圈选", state.activeTool == EditorTool.LASSO, isDark, s) { onSelectTool(EditorTool.LASSO) }
-            ToolIconBtn(Icons.Rounded.PhotoLibrary, "快捷插图", quickPhotosActive, isDark, s, onOpenQuickPhotos)
-            ToolIconBtn(Icons.Rounded.Add, "插入", false, isDark, s, onOpenInsert)
+            ToolIconBtn(
+                Icons.Rounded.AutoFixNormal, "橡皮", state.activeTool == EditorTool.ERASER, isDark, s,
+                modifier = Modifier.onGloballyPositioned { onReportAnchorBounds("eraser", it.boundsInRoot()) }
+            ) { onSelectTool(EditorTool.ERASER) }
+            ToolIconBtn(
+                Icons.Rounded.SelectAll, "框选/圈选", state.activeTool == EditorTool.LASSO, isDark, s,
+                modifier = Modifier.onGloballyPositioned { onReportAnchorBounds("lasso", it.boundsInRoot()) }
+            ) { onSelectTool(EditorTool.LASSO) }
+            ToolIconBtn(
+                Icons.Rounded.PhotoLibrary, "快捷插图", quickPhotosActive, isDark, s,
+                modifier = Modifier.onGloballyPositioned { onReportAnchorBounds("photos", it.boundsInRoot()) },
+                onClick = onOpenQuickPhotos
+            )
+            ToolIconBtn(Icons.Rounded.Add, "插入", false, isDark, s, onClick = onOpenInsert)
 
             val fingerOn = state.preferences.fingerWritingEnabled
             Row(
@@ -2445,7 +2557,10 @@ private fun PhoneBottomToolDock(
 
             ToolDivider(vertical = false, isDark = isDark, scaleFactor = s)
 
-            ToolIconBtn(Icons.Rounded.VisibilityOff, "遮挡胶带", state.activeTool == EditorTool.TAPE, isDark, s) { onSelectTool(EditorTool.TAPE) }
+            ToolIconBtn(
+                Icons.Rounded.VisibilityOff, "遮挡胶带", state.activeTool == EditorTool.TAPE, isDark, s,
+                modifier = Modifier.onGloballyPositioned { onReportAnchorBounds("tape", it.boundsInRoot()) }
+            ) { onSelectTool(EditorTool.TAPE) }
             ToolIconBtn(Icons.Rounded.AutoAwesome, "图形", state.activeTool == EditorTool.SHAPE, isDark, s) { onSelectTool(EditorTool.SHAPE) }
             ToolIconBtn(Icons.Rounded.TextFields, "文本", state.activeTool == EditorTool.TEXT, isDark, s) { onSelectTool(EditorTool.TEXT) }
             ToolIconBtn(Icons.AutoMirrored.Rounded.StickyNote2, "便签", state.activeTool == EditorTool.STICKY, isDark, s) { onSelectTool(EditorTool.STICKY) }
@@ -2543,6 +2658,7 @@ private fun PenSlotButton(
     selected: Boolean,
     isDark: Boolean,
     scaleFactor: Float,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val bg = when {
@@ -2563,7 +2679,7 @@ private fun PenSlotButton(
     val swatchBorder = if (selected) BoundlessColors.StarSeaBlue else if (isDark) Color(0x55FFFFFF) else Color(0x33000000)
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size((38f * scaleFactor).dp)
             .clip(RoundedCornerShape((14f * scaleFactor).dp))
             .background(bg)
@@ -2676,6 +2792,7 @@ private fun ToolIconBtn(
     selected: Boolean,
     isDark: Boolean,
     scaleFactor: Float,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val bg = when {
@@ -2694,7 +2811,7 @@ private fun ToolIconBtn(
         else -> BoundlessColors.InkPrimary
     }
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size((38f * scaleFactor).dp)
             .clip(RoundedCornerShape((14f * scaleFactor).dp))
             .background(bg)

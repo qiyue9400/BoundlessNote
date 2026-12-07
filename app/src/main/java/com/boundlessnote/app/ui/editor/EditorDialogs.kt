@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -132,7 +133,52 @@ import com.boundlessnote.app.ui.theme.GlassPillSurface
 import com.boundlessnote.app.ui.theme.liquidBounceClickable
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun CompactOptionPill(
+    label: String,
+    selected: Boolean,
+    darkSurface: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    activeColor: Color = BoundlessColors.StarSeaBlue
+) {
+    val bg = when {
+        selected -> activeColor
+        darkSurface -> Color(0x1EFFFFFF)
+        else -> Color(0x88FFFFFF)
+    }
+    val borderColor = when {
+        selected -> activeColor
+        darkSurface -> Color(0x30FFFFFF)
+        else -> Color(0x220F172A)
+    }
+    val textColor = when {
+        selected -> Color.White
+        darkSurface -> Color(0xFFE5E7EB)
+        else -> BoundlessColors.InkPrimary
+    }
+    Box(
+        modifier = modifier
+            .height(27.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(bg)
+            .border(0.8.dp, borderColor, RoundedCornerShape(9.dp))
+            .liquidBounceClickable(pressedScale = 0.95f, onClick = onClick)
+            .padding(horizontal = 7.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = textColor,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Clip
+        )
+    }
+}
+
 @Composable
 fun PenSettingsPopover(
     slot: PenSlot,
@@ -147,36 +193,42 @@ fun PenSettingsPopover(
 ) {
     val fg = if (darkSurface) Color(0xFFEAECEF) else BoundlessColors.InkPrimary
     val subFg = if (darkSurface) Color(0xFF9CA3AF) else BoundlessColors.InkSecondary
+    val dividerColor = if (darkSurface) Color(0x26FFFFFF) else Color(0x180F172A)
 
     GlassPillSurface(
         darkSurface = darkSurface,
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(18.dp),
+        shadowElevation = 14.dp,
+        tintBoost = 1.08f,
         modifier = modifier
             .fillMaxWidth()
-            .widthIn(max = 356.dp)
+            .widthIn(max = 284.dp)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 11.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Row 1: 5 compact brush pills + Eyedropper button
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("笔刷、线型与色盘", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = fg)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { onDismiss(); onPickEyedropper() }) {
-                        Icon(Icons.Rounded.Colorize, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("吸管取色", fontSize = 12.sp)
-                    }
-                    TextButton(onClick = onDismiss) { Text("完成") }
-                }
-            }
-
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 BrushType.entries.forEach { brush ->
-                    FilterChip(
+                    val shortLabel = when (brush) {
+                        BrushType.FOUNTAIN_PEN -> "钢笔"
+                        BrushType.BALLPOINT -> "圆珠"
+                        BrushType.PENCIL -> "铅笔"
+                        BrushType.HIGHLIGHTER -> "荧光"
+                        BrushType.LASER -> "激光"
+                    }
+                    CompactOptionPill(
+                        label = shortLabel,
                         selected = slot.brushType == brush,
+                        darkSurface = darkSurface,
                         onClick = {
                             val defaultW = when (brush) {
                                 BrushType.HIGHLIGHTER -> 20f
@@ -186,101 +238,157 @@ fun PenSettingsPopover(
                             }
                             onUpdate(slot.copy(brushType = brush, baseWidth = defaultW))
                         },
-                        label = { Text(brush.displayName, fontSize = 12.sp) }
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(27.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(BoundlessColors.StarSeaBlue.copy(alpha = if (darkSurface) 0.28f else 0.14f))
+                        .border(0.8.dp, BoundlessColors.StarSeaBlue.copy(alpha = 0.42f), RoundedCornerShape(9.dp))
+                        .liquidBounceClickable(pressedScale = 0.93f) {
+                            onDismiss()
+                            onPickEyedropper()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Rounded.Colorize,
+                        contentDescription = "吸管取色",
+                        tint = BoundlessColors.StarSeaBlue,
+                        modifier = Modifier.size(15.dp)
                     )
                 }
             }
 
-            // Line Style (Solid / Dashed / Dotted)
+            // Row 2: 3 thickness presets + slim slider + readout
+            val isHighlighter = slot.brushType == BrushType.HIGHLIGHTER
+            val range = if (isHighlighter) 10f..40f else 1.5f..18f
+            val presets = if (isHighlighter) listOf(14f, 22f, 32f) else listOf(2.4f, 4.5f, 8.5f)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("线型", fontSize = 12.sp, color = subFg)
-                LineStyle.entries.forEach { ls ->
-                    FilterChip(
-                        selected = slot.lineStyle == ls,
-                        onClick = { onUpdate(slot.copy(lineStyle = ls)) },
-                        label = { Text(ls.displayName, fontSize = 11.sp) }
-                    )
+                presets.forEachIndexed { idx, presetW ->
+                    val isNear = kotlin.math.abs(slot.baseWidth - presetW) < (if (isHighlighter) 3.5f else 0.9f)
+                    val dotDp = (5 + idx * 3).dp
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isNear) BoundlessColors.StarSeaBlue.copy(alpha = if (darkSurface) 0.34f else 0.16f)
+                                else if (darkSurface) Color(0x1AFFFFFF) else Color(0x70FFFFFF)
+                            )
+                            .border(
+                                0.8.dp,
+                                if (isNear) BoundlessColors.StarSeaBlue else dividerColor,
+                                CircleShape
+                            )
+                            .clickable { onUpdate(slot.copy(baseWidth = presetW)) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(dotDp)
+                                .clip(CircleShape)
+                                .background(if (isNear) BoundlessColors.StarSeaBlue else fg)
+                        )
+                    }
                 }
-            }
-
-            Column {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("粗细", fontSize = 13.sp, color = subFg)
-                    Text("${slot.baseWidth.toInt()} px", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = fg)
-                }
-                val range = if (slot.brushType == BrushType.HIGHLIGHTER) 10f..40f else 1.5f..18f
                 Slider(
                     value = slot.baseWidth.coerceIn(range.start, range.endInclusive),
                     onValueChange = { onUpdate(slot.copy(baseWidth = it)) },
-                    valueRange = range
+                    valueRange = range,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(24.dp)
+                )
+                Text(
+                    text = "${slot.baseWidth.roundToInt()}px",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = subFg
                 )
             }
 
-            val palette = if (slot.brushType == BrushType.HIGHLIGHTER) PresetPalette.highlighterColors else PresetPalette.inkColors
+            // Row 3: Single compact horizontal scrollable palette (presets + custom colors)
+            val palette = if (isHighlighter) PresetPalette.highlighterColors else PresetPalette.inkColors
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 palette.forEach { argb ->
-                    ColorDot(argb = argb, selected = slot.colorArgb == argb) {
+                    ColorDot(argb = argb, selected = slot.colorArgb == argb, sizeDp = 24) {
                         onUpdate(slot.copy(colorArgb = argb))
                     }
                 }
-            }
-
-            if (customColors.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("收藏色", fontSize = 11.sp, color = subFg)
-                    customColors.take(7).forEach { argb ->
-                        ColorDot(argb = argb, selected = slot.colorArgb == argb, sizeDp = 24) {
+                if (customColors.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(18.dp)
+                            .background(dividerColor)
+                    )
+                    customColors.take(6).forEach { argb ->
+                        ColorDot(argb = argb, selected = slot.colorArgb == argb, sizeDp = 22) {
                             onUpdate(slot.copy(colorArgb = argb))
                         }
                     }
                 }
             }
 
-            HorizontalDivider(color = if (darkSurface) Color(0x22FFFFFF) else Color(0x18000000))
+            HorizontalDivider(color = dividerColor)
 
+            // Row 4: Line style + compact toggle chips (replaces 3 tall Material Switches)
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("压感笔锋", fontSize = 13.sp, color = fg)
-                Switch(checked = slot.pressureEnabled, onCheckedChange = { onUpdate(slot.copy(pressureEnabled = it)) })
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("停顿一笔成形", fontSize = 13.sp, color = fg)
-                Switch(checked = slot.holdToShape, onCheckedChange = { onUpdate(slot.copy(holdToShape = it)) })
-            }
-            if (slot.brushType == BrushType.HIGHLIGHTER) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("荧光笔自动拉直", fontSize = 13.sp, color = fg)
-                        Text("划重点松手自动变直，圈画仍保留曲线", fontSize = 10.sp, color = subFg)
-                    }
-                    Switch(checked = autoStraightenHighlighter, onCheckedChange = { onToggleAutoStraightenHighlighter() })
+                LineStyle.entries.forEach { ls ->
+                    CompactOptionPill(
+                        label = ls.displayName,
+                        selected = slot.lineStyle == ls,
+                        darkSurface = darkSurface,
+                        onClick = { onUpdate(slot.copy(lineStyle = ls)) }
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(16.dp)
+                        .background(dividerColor)
+                )
+                CompactOptionPill(
+                    label = "压感",
+                    selected = slot.pressureEnabled,
+                    darkSurface = darkSurface,
+                    activeColor = BoundlessColors.Emerald,
+                    onClick = { onUpdate(slot.copy(pressureEnabled = !slot.pressureEnabled)) }
+                )
+                CompactOptionPill(
+                    label = "成形",
+                    selected = slot.holdToShape,
+                    darkSurface = darkSurface,
+                    activeColor = BoundlessColors.Emerald,
+                    onClick = { onUpdate(slot.copy(holdToShape = !slot.holdToShape)) }
+                )
+                if (isHighlighter) {
+                    CompactOptionPill(
+                        label = "拉直",
+                        selected = autoStraightenHighlighter,
+                        darkSurface = darkSurface,
+                        activeColor = BoundlessColors.Emerald,
+                        onClick = onToggleAutoStraightenHighlighter
+                    )
                 }
             }
         }
@@ -325,61 +433,85 @@ fun TapeSettingsPopover(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val fg = if (darkSurface) Color(0xFFEAECEF) else BoundlessColors.InkPrimary
     val subFg = if (darkSurface) Color(0xFF9CA3AF) else BoundlessColors.InkSecondary
+    val dividerColor = if (darkSurface) Color(0x26FFFFFF) else Color(0x180F172A)
 
     GlassPillSurface(
         darkSurface = darkSurface,
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(18.dp),
+        shadowElevation = 14.dp,
+        tintBoost = 1.08f,
         modifier = modifier
             .fillMaxWidth()
-            .widthIn(max = 330.dp)
+            .widthIn(max = 264.dp)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("背诵遮挡胶带", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = fg)
-                TextButton(onClick = onDismiss) { Text("完成") }
-            }
-            Text("涂抹遮盖重点公式或单词；点击胶带即可临时揭开或重新盖上。", fontSize = 11.sp, color = subFg)
-
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 11.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 TapePattern.entries.forEach { p ->
-                    FilterChip(
+                    CompactOptionPill(
+                        label = p.displayName.removeSuffix("遮罩"),
                         selected = pattern == p,
+                        darkSurface = darkSurface,
                         onClick = { onUpdate(null, p, null) },
-                        label = { Text(p.displayName, fontSize = 11.sp) }
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 PresetPalette.tapeColors.forEach { c ->
-                    ColorDot(argb = c, selected = colorArgb == c) {
+                    ColorDot(argb = c, selected = colorArgb == c, sizeDp = 23) {
                         onUpdate(c, null, null)
                     }
                 }
             }
 
-            Column {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("胶带宽度", fontSize = 12.sp, color = subFg)
-                    Text("${width.toInt()} px", fontSize = 12.sp, color = fg)
-                }
-                Slider(value = width.coerceIn(14f, 64f), onValueChange = { onUpdate(null, null, it) }, valueRange = 14f..64f)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("宽度", fontSize = 11.sp, color = subFg)
+                Slider(
+                    value = width.coerceIn(14f, 64f),
+                    onValueChange = { onUpdate(null, null, it) },
+                    valueRange = 14f..64f,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(24.dp)
+                )
+                Text("${width.roundToInt()}px", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = subFg)
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onRevealAll, modifier = Modifier.weight(1f)) {
-                    Text("全部揭开", fontSize = 12.sp)
-                }
-                Button(onClick = onCoverAll, modifier = Modifier.weight(1f)) {
-                    Text("全部遮盖", fontSize = 12.sp)
-                }
+            HorizontalDivider(color = dividerColor)
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                CompactOptionPill(
+                    label = "全部揭开",
+                    selected = false,
+                    darkSurface = darkSurface,
+                    onClick = { onRevealAll(); onDismiss() },
+                    modifier = Modifier.weight(1f)
+                )
+                CompactOptionPill(
+                    label = "全部遮盖",
+                    selected = true,
+                    darkSurface = darkSurface,
+                    onClick = { onCoverAll(); onDismiss() },
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }
@@ -393,45 +525,101 @@ fun EraserSettingsPopover(
     onModeChange: (EraserMode) -> Unit,
     onRadiusChange: (Float) -> Unit,
     onDismiss: () -> Unit,
+    clearPageLabel: String = "清空本页",
+    onClearCurrentPage: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val fg = if (darkSurface) Color(0xFFEAECEF) else BoundlessColors.InkPrimary
     val subFg = if (darkSurface) Color(0xFF9CA3AF) else BoundlessColors.InkSecondary
+    val dividerColor = if (darkSurface) Color(0x26FFFFFF) else Color(0x180F172A)
+    var confirmClear by remember { mutableStateOf(false) }
 
     GlassPillSurface(
         darkSurface = darkSurface,
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(18.dp),
+        shadowElevation = 14.dp,
+        tintBoost = 1.08f,
         modifier = modifier
             .fillMaxWidth()
-            .widthIn(max = 300.dp)
+            .widthIn(max = 260.dp)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("橡皮擦设置", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = fg)
-                TextButton(onClick = onDismiss) { Text("完成") }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 11.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 EraserMode.entries.forEach { m ->
-                    FilterChip(
+                    CompactOptionPill(
+                        label = m.displayName,
                         selected = mode == m,
+                        darkSurface = darkSurface,
                         onClick = { onModeChange(m) },
-                        label = { Text(m.displayName, fontSize = 11.sp) }
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
 
-            Column {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("擦除范围", fontSize = 13.sp, color = subFg)
-                    Text("${radius.toInt()} px", fontSize = 13.sp, color = fg)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("范围", fontSize = 11.sp, color = subFg)
+                Slider(
+                    value = radius.coerceIn(8f, 64f),
+                    onValueChange = onRadiusChange,
+                    valueRange = 8f..64f,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(24.dp)
+                )
+                Text("${radius.roundToInt()}px", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = subFg)
+            }
+
+            if (onClearCurrentPage != null) {
+                HorizontalDivider(color = dividerColor)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (confirmClear) BoundlessColors.DangerRed
+                            else BoundlessColors.DangerRed.copy(alpha = if (darkSurface) 0.20f else 0.10f)
+                        )
+                        .border(
+                            0.8.dp,
+                            BoundlessColors.DangerRed.copy(alpha = if (confirmClear) 0.9f else 0.35f),
+                            RoundedCornerShape(10.dp)
+                        )
+                        .liquidBounceClickable(pressedScale = 0.96f) {
+                            if (confirmClear) {
+                                onClearCurrentPage()
+                                confirmClear = false
+                                onDismiss()
+                            } else {
+                                confirmClear = true
+                            }
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        Icons.Rounded.DeleteSweep,
+                        contentDescription = null,
+                        tint = if (confirmClear) Color.White else BoundlessColors.DangerRed,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = if (confirmClear) "再次点击确认清空（可撤销）" else clearPageLabel,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (confirmClear) Color.White else BoundlessColors.DangerRed
+                    )
                 }
-                Slider(value = radius.coerceIn(8f, 64f), onValueChange = onRadiusChange, valueRange = 8f..64f)
             }
         }
     }
@@ -1823,31 +2011,48 @@ fun RecentPhotosGridSection(
     onInsertPhoto: (Uri) -> Unit,
     onRequestPermission: () -> Unit,
     onRefresh: () -> Unit,
-    onOpenSystemPicker: () -> Unit
+    onOpenSystemPicker: () -> Unit,
+    compact: Boolean = false
 ) {
     val fg = if (darkSurface) Color(0xFFF0F2F5) else BoundlessColors.InkPrimary
     val subFg = if (darkSurface) Color(0xFF9AA3B2) else BoundlessColors.InkSecondary
+    val tileGap = if (compact) 6.dp else 8.dp
+    val tileRadius = if (compact) 9.dp else 12.dp
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = BoundlessColors.StarSeaBlue, modifier = Modifier.size(16.dp))
-                Text("最近 8 张照片（点图直插）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = fg)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = BoundlessColors.StarSeaBlue, modifier = Modifier.size(15.dp))
+                Text(
+                    text = if (compact) "最近 8 张（点图直插）" else "最近 8 张照片（点图直插）",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = fg
+                )
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (hasPermission) {
-                    IconButton(onClick = onRefresh, modifier = Modifier.size(26.dp)) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "刷新相册", tint = subFg, modifier = Modifier.size(15.dp))
+                    IconButton(onClick = onRefresh, modifier = Modifier.size(24.dp)) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "刷新相册", tint = subFg, modifier = Modifier.size(14.dp))
                     }
                 }
-                TextButton(onClick = onOpenSystemPicker) {
-                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(3.dp))
-                    Text("系统相册", fontSize = 11.sp)
+                Row(
+                    modifier = Modifier
+                        .height(25.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(BoundlessColors.StarSeaBlue.copy(alpha = if (darkSurface) 0.26f else 0.12f))
+                        .border(0.8.dp, BoundlessColors.StarSeaBlue.copy(alpha = 0.36f), RoundedCornerShape(8.dp))
+                        .liquidBounceClickable(pressedScale = 0.95f, onClick = onOpenSystemPicker)
+                        .padding(horizontal = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = BoundlessColors.StarSeaBlue, modifier = Modifier.size(13.dp))
+                    Text("系统相册", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = BoundlessColors.StarSeaBlue)
                 }
             }
         }
@@ -1857,24 +2062,24 @@ fun RecentPhotosGridSection(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(if (darkSurface) Color(0x1EFFFFFF) else Color(0x88FFFFFF))
-                        .border(0.8.dp, if (darkSurface) Color(0x30FFFFFF) else Color(0xCCFFFFFF), RoundedCornerShape(16.dp))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                        .border(0.8.dp, if (darkSurface) Color(0x30FFFFFF) else Color(0xCCFFFFFF), RoundedCornerShape(14.dp))
+                        .padding(if (compact) 9.dp else 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        "授权访问相册后，可直接预览平板最近 8 张截屏与照片，轻点即可贴入当前位置。",
+                        "授权访问相册后，可直接预览最近 8 张截屏与照片，轻点贴入当前位置。",
                         fontSize = 11.sp,
                         color = subFg
                     )
                     Button(
                         onClick = onRequestPermission,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = BoundlessColors.StarSeaBlue)
                     ) {
-                        Text("授权预览最近图片", fontSize = 12.sp)
+                        Text("授权预览最近图片", fontSize = 11.5.sp)
                     }
                 }
             }
@@ -1882,43 +2087,43 @@ fun RecentPhotosGridSection(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(110.dp),
+                        .height(if (compact) 84.dp else 110.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.4.dp)
+                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.2.dp)
                 }
             }
             photos.isEmpty() -> {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(if (darkSurface) Color(0x18FFFFFF) else Color(0x66FFFFFF))
-                        .padding(vertical = 18.dp, horizontal = 12.dp),
+                        .padding(vertical = if (compact) 14.dp else 18.dp, horizontal = 10.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("本地暂无最近图片，可截屏后点刷新或使用右上角系统相册。", fontSize = 11.sp, color = subFg)
+                    Text("本地暂无最近图片，可截屏后点刷新或点右上角系统相册。", fontSize = 11.sp, color = subFg)
                 }
             }
             else -> {
                 val rows = photos.take(8).chunked(4)
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(tileGap)) {
                     rows.forEach { rowPhotos ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(tileGap)
                         ) {
                             rowPhotos.forEach { photo ->
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
                                         .aspectRatio(1f)
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(RoundedCornerShape(tileRadius))
                                         .background(if (darkSurface) Color(0x22FFFFFF) else Color(0xFFE5EAF2))
                                         .border(
-                                            1.dp,
+                                            0.8.dp,
                                             if (darkSurface) Color(0x38FFFFFF) else Color(0xDDFFFFFF),
-                                            RoundedCornerShape(12.dp)
+                                            RoundedCornerShape(tileRadius)
                                         )
                                         .liquidBounceClickable(pressedScale = 0.93f) {
                                             onInsertPhoto(photo.uri)
@@ -1934,7 +2139,7 @@ fun RecentPhotosGridSection(
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     } else {
-                                        Icon(Icons.Rounded.Image, contentDescription = null, tint = subFg, modifier = Modifier.size(22.dp))
+                                        Icon(Icons.Rounded.Image, contentDescription = null, tint = subFg, modifier = Modifier.size(20.dp))
                                     }
                                 }
                             }
@@ -1962,26 +2167,21 @@ fun RecentPhotosPopover(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val fg = if (darkSurface) Color(0xFFF0F2F5) else BoundlessColors.InkPrimary
     GlassPillSurface(
         darkSurface = darkSurface,
-        shape = RoundedCornerShape(24.dp),
-        shadowElevation = 16.dp,
-        tintBoost = 1.1f,
+        shape = RoundedCornerShape(18.dp),
+        shadowElevation = 14.dp,
+        tintBoost = 1.08f,
         modifier = modifier
             .fillMaxWidth()
-            .widthIn(max = 412.dp)
+            .widthIn(max = 304.dp)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("快捷插入图片", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = fg)
-                TextButton(onClick = onDismiss) { Text("完成") }
-            }
+        Column(
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(10.dp)
+        ) {
             RecentPhotosGridSection(
                 photos = photos,
                 hasPermission = hasPermission,
@@ -1996,7 +2196,8 @@ fun RecentPhotosPopover(
                 onOpenSystemPicker = {
                     onDismiss()
                     onOpenSystemPicker()
-                }
+                },
+                compact = true
             )
         }
     }

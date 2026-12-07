@@ -69,6 +69,7 @@ interface CanvasCallbacks {
     fun onStylusBarrelToggle()
     fun onLassoSelected(selection: LassoSelection)
     fun onLassoTranslateLive(dx: Float, dy: Float)
+    fun onLassoScaleAtPivot(scaleFactor: Float, pivotX: Float, pivotY: Float)
     fun onNodeSelected(nodeId: String?)
     fun onNodeMoveLive(nodeId: String, dx: Float, dy: Float)
     fun onNodeResizeLive(nodeId: String, x: Float, y: Float, width: Float, height: Float)
@@ -169,6 +170,7 @@ class InfiniteCanvasView(
         ERASING,
         LASSO_DRAW,
         LASSO_DRAG,
+        LASSO_SCALE,
         NODE_DRAG,
         NODE_RESIZE,
         CROP_HANDLE_DRAG,
@@ -215,6 +217,7 @@ class InfiniteCanvasView(
     // Eraser state
     private var lastEraseWorldX = 0f
     private var lastEraseWorldY = 0f
+    private var activeEraseWorldPos: Vec2? = null
     private var eraseUndoRecorded = false
 
     // Lasso / Node drag / Resize / Ruler / ZoomBox state
@@ -225,6 +228,10 @@ class InfiniteCanvasView(
     private var lassoDragOriginWorldY = 0f
     private var lassoDragOffsetX = 0f
     private var lassoDragOffsetY = 0f
+    private var lassoScaleFactor = 1f
+    private var lassoScalePivotX = 0f
+    private var lassoScalePivotY = 0f
+    private var lassoScaleStartDist = 1f
     private var lastDragWorldX = 0f
     private var lastDragWorldY = 0f
     private var dragNodeId: String? = null
@@ -749,6 +756,8 @@ class InfiniteCanvasView(
                     lassoPreviewRect = null
                     lassoDragOffsetX = 0f
                     lassoDragOffsetY = 0f
+                    lassoScaleFactor = 1f
+                    activeEraseWorldPos = null
 
                     activePointerId = event.getPointerId(newIdx)
                     activePointerIsStylus = true
@@ -786,10 +795,12 @@ class InfiniteCanvasView(
                     activePoints.clear()
                     activeStrokePreview = null
                     activeTapePreview = null
+                    activeEraseWorldPos = null
                 }
 
                 // Always allow intentional 2-finger pinch/zoom/pan (even if 1st touch was suppressed near stylus)
                 if (pointerCount >= 2) {
+                    activeEraseWorldPos = null
                     gestureMode = GestureMode.PINCH_PAN
                     lastPinchDist = spacing(event)
                     multiDownDist = lastPinchDist
@@ -943,6 +954,7 @@ class InfiniteCanvasView(
                         if (idx >= 0) {
                             val wx = viewport.screenToWorldX(event.getX(idx))
                             val wy = viewport.screenToWorldY(event.getY(idx))
+                            activeEraseWorldPos = Vec2(wx, wy)
                             performEraseStep(wx, wy)
                             invalidate()
                         }
@@ -979,6 +991,17 @@ class InfiniteCanvasView(
                             val wy = viewport.screenToWorldY(event.getY(idx))
                             lassoDragOffsetX = wx - lassoDragOriginWorldX
                             lassoDragOffsetY = wy - lassoDragOriginWorldY
+                            invalidate()
+                        }
+                    }
+
+                    GestureMode.LASSO_SCALE -> {
+                        val idx = event.findPointerIndex(activePointerId)
+                        if (idx >= 0) {
+                            val wx = viewport.screenToWorldX(event.getX(idx))
+                            val wy = viewport.screenToWorldY(event.getY(idx))
+                            val curDist = hypot((wx - lassoScalePivotX).toDouble(), (wy - lassoScalePivotY).toDouble()).toFloat()
+                            lassoScaleFactor = (curDist / max(12f, lassoScaleStartDist)).coerceIn(0.25f, 4.0f)
                             invalidate()
                         }
                     }
@@ -1221,8 +1244,20 @@ class InfiniteCanvasView(
             }
         }
 
-        // Priority 1.5: Active Lasso Selection Direct Drag (BOTH Stylus & Finger drag inside the blue selection box!)
+        // Priority 1.5: Active Lasso Selection 4-Corner Proportional Scale & Interior Drag (BOTH Stylus & Finger!)
         if (!selection.isEmpty && intent != TouchIntent.EYEDROPPER) {
+            val scalePivot = hitTestLassoCorner(wx, wy, selection.bounds, handleHitRadius)
+            if (scalePivot != null) {
+                val startDist = hypot((wx - scalePivot.first).toDouble(), (wy - scalePivot.second).toDouble()).toFloat()
+                if (startDist >= 12f) {
+                    gestureMode = GestureMode.LASSO_SCALE
+                    lassoScalePivotX = scalePivot.first
+                    lassoScalePivotY = scalePivot.second
+                    lassoScaleStartDist = startDist
+                    lassoScaleFactor = 1f
+                    return
+                }
+            }
             if (selection.bounds.expanded(lassoHitPad).contains(wx, wy)) {
                 gestureMode = GestureMode.LASSO_DRAG
                 lassoDragOriginWorldX = wx
@@ -1512,6 +1547,9 @@ class InfiniteCanvasView(
 
             GestureMode.DRAWING -> finishDrawing(cancelled)
             GestureMode.TAPE_DRAW -> finishTapeDrawing(cancelled)
+            GestureMode.ERASING -> {
+                activeEraseWorldPos = null
+            }
 
             GestureMode.LASSO_DRAW -> {
                 val previewRect = lassoPreviewRect
@@ -1548,6 +1586,24 @@ class InfiniteCanvasView(
                     selection = movedSel
                     val dirty = strokeIndex.syncIncremental(movedDoc.strokes)
                     renderer.invalidateWorldRect(oldBounds.union(movedSel.bounds).union(dirty).expanded(32f))
+                }
+            }
+
+            GestureMode.LASSO_SCALE -> {
+                val sf = lassoScaleFactor
+                val px = lassoScalePivotX
+                val py = lassoScalePivotY
+                lassoScaleFactor = 1f
+                if (!cancelled && !selection.isEmpty && kotlin.math.abs(sf - 1f) > 0.01f) {
+                    val oldBounds = selection.bounds
+                    callbacks.onLassoScaleAtPivot(sf, px, py)
+                    // Synchronously update local snapshot & spatial/tile cache for 0-flicker landing
+                    val scaledDoc = LassoEngine.transformSelection(document, selection, sf, 0f, px, py)
+                    val scaledSel = LassoEngine.recomputeBounds(scaledDoc, selection)
+                    document = scaledDoc
+                    selection = scaledSel
+                    val dirty = strokeIndex.syncIncremental(scaledDoc.strokes)
+                    renderer.invalidateWorldRect(oldBounds.union(scaledSel.bounds).union(dirty).expanded(40f))
                 }
             }
 
@@ -1892,8 +1948,39 @@ class InfiniteCanvasView(
         gestureMode = GestureMode.ERASING
         lastEraseWorldX = wx
         lastEraseWorldY = wy
+        activeEraseWorldPos = Vec2(wx, wy)
         eraseUndoRecorded = false
         performEraseStep(wx, wy)
+    }
+
+    /**
+     * Hit-tests the 4 corner scale dots of the drawn Lasso blue selection box.
+     * Returns the opposite anchor corner (pivotX, pivotY) of [bounds] when hit.
+     */
+    private fun hitTestLassoCorner(wx: Float, wy: Float, bounds: WorldRect, hitRadius: Float): Pair<Float, Float>? {
+        if (bounds.isEmpty) return null
+        val inv = 1f / max(0.2f, viewport.scale.toFloat())
+        val pad = 10f * inv
+        val l = bounds.minX - pad
+        val t = bounds.minY - pad
+        val r = bounds.maxX + pad
+        val b = bounds.maxY + pad
+        val corners = listOf(
+            Triple(l, t, bounds.maxX to bounds.maxY), // Top-Left -> anchor Bottom-Right
+            Triple(r, t, bounds.minX to bounds.maxY), // Top-Right -> anchor Bottom-Left
+            Triple(l, b, bounds.maxX to bounds.minY), // Bottom-Left -> anchor Top-Right
+            Triple(r, b, bounds.minX to bounds.minY)  // Bottom-Right -> anchor Top-Left
+        )
+        var bestDist = hitRadius
+        var bestPivot: Pair<Float, Float>? = null
+        for ((cx, cy, pivot) in corners) {
+            val d = hypot((wx - cx).toDouble(), (wy - cy).toDouble()).toFloat()
+            if (d <= bestDist) {
+                bestDist = d
+                bestPivot = pivot
+            }
+        }
+        return bestPivot
     }
 
     private fun performEraseStep(wx: Float, wy: Float) {
@@ -2116,7 +2203,12 @@ class InfiniteCanvasView(
             cropWorldRect = cropWorldRect,
             lassoPreviewRect = lassoPreviewRect,
             lassoDragDx = lassoDragOffsetX,
-            lassoDragDy = lassoDragOffsetY
+            lassoDragDy = lassoDragOffsetY,
+            lassoScaleFactor = lassoScaleFactor,
+            lassoScalePivotX = lassoScalePivotX,
+            lassoScalePivotY = lassoScalePivotY,
+            activeEraseWorldPos = activeEraseWorldPos,
+            activeEraserRadiusWorld = (eraserRadiusScreen / viewport.scale.toFloat()).coerceIn(4f, 240f)
         )
         if (needsMoreTileFrames) {
             postInvalidateOnAnimation()

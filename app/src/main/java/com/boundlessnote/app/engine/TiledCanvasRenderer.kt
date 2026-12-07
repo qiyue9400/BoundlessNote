@@ -209,10 +209,16 @@ class TiledCanvasRenderer(
         cropWorldRect: WorldRect? = null,
         lassoPreviewRect: WorldRect? = null,
         lassoDragDx: Float = 0f,
-        lassoDragDy: Float = 0f
+        lassoDragDy: Float = 0f,
+        lassoScaleFactor: Float = 1f,
+        lassoScalePivotX: Float = 0f,
+        lassoScalePivotY: Float = 0f,
+        activeEraseWorldPos: Vec2? = null,
+        activeEraserRadiusWorld: Float = 0f
     ): Boolean {
         val visibleWorld = viewport.visibleWorldRect(viewWidth, viewHeight, marginPx = 64f)
-        val isDraggingLasso = !selection.isEmpty && (lassoDragDx != 0f || lassoDragDy != 0f)
+        val isTransformingLasso = !selection.isEmpty &&
+            (lassoDragDx != 0f || lassoDragDy != 0f || abs(lassoScaleFactor - 1f) > 0.001f)
 
         // 1. Background & Paper
         drawBackgroundAndPaper(canvas, viewWidth, viewHeight, doc, viewport, visibleWorld, pullAddPageProgress)
@@ -234,11 +240,11 @@ class TiledCanvasRenderer(
         val layerOrderMap = HashMap<String, Int>(orderedLayers.size)
         orderedLayers.forEachIndexed { idx, l -> layerOrderMap[l.id] = idx }
 
-        // Render images sorted by layer order (skip selected images while actively dragging lasso; drawn in translated overlay)
+        // Render images sorted by layer order (skip selected images while actively transforming lasso; drawn in overlay)
         val visibleImages = doc.images.filter {
             doc.isLayerVisible(it.layerId) &&
                 it.bounds.intersects(visibleWorld) &&
-                !(isDraggingLasso && it.id in selection.imageIds)
+                !(isTransformingLasso && it.id in selection.imageIds)
         }.sortedBy { layerOrderMap[it.layerId] ?: 0 }
 
         for (img in visibleImages) {
@@ -257,11 +263,11 @@ class TiledCanvasRenderer(
             drawConnector(canvas, doc, conn, doc.paperBackground.isDark, smartDarkInversion)
         }
 
-        // Sticky Notes & Markdown TextBoxes (skip selected while actively dragging lasso)
+        // Sticky Notes & Markdown TextBoxes (skip selected while actively transforming lasso)
         for (sticky in doc.stickyNotes) {
             if (doc.isLayerVisible(sticky.layerId) &&
                 sticky.bounds.intersects(visibleWorld) &&
-                !(isDraggingLasso && sticky.id in selection.stickyNoteIds)
+                !(isTransformingLasso && sticky.id in selection.stickyNoteIds)
             ) {
                 drawStickyNote(
                     canvas = canvas,
@@ -277,7 +283,7 @@ class TiledCanvasRenderer(
         for (tb in doc.textBoxes) {
             if (doc.isLayerVisible(tb.layerId) &&
                 tb.bounds.intersects(visibleWorld) &&
-                !(isDraggingLasso && tb.id in selection.textBoxIds)
+                !(isTransformingLasso && tb.id in selection.textBoxIds)
             ) {
                 drawTextBox(
                     canvas = canvas,
@@ -296,11 +302,11 @@ class TiledCanvasRenderer(
         canvas.restore()
 
         // 3. Committed Strokes:
-        // - During live lasso drag: draw unselected visible strokes directly (no ghost at old spot), then draw translated selection smoothly on top!
+        // - During live lasso drag/scale: draw unselected visible strokes directly (no ghost at old spot), then draw transformed selection smoothly on top!
         // - During audio playback sync: direct animated draw
         // - Otherwise: time-budgeted offscreen LRU Tile Cache!
         val needsMoreFrames = when {
-            isDraggingLasso -> {
+            isTransformingLasso -> {
                 canvas.save()
                 canvas.translate(viewport.tx.toFloat(), viewport.ty.toFloat())
                 canvas.scale(viewport.scale.toFloat(), viewport.scale.toFloat())
@@ -320,14 +326,19 @@ class TiledCanvasRenderer(
             }
         }
 
-        // 4. Foreground overlays in world space: tapes, active strokes, live dragged lasso group, laser trails, lasso, ruler, zoom box, hover
+        // 4. Foreground overlays in world space: tapes, active strokes, live transformed lasso group, laser trails, lasso, ruler, zoom box, hover, active eraser
         canvas.save()
         canvas.translate(viewport.tx.toFloat(), viewport.ty.toFloat())
         canvas.scale(viewport.scale.toFloat(), viewport.scale.toFloat())
 
-        if (isDraggingLasso) {
+        if (isTransformingLasso) {
             canvas.save()
-            canvas.translate(lassoDragDx, lassoDragDy)
+            if (lassoDragDx != 0f || lassoDragDy != 0f) {
+                canvas.translate(lassoDragDx, lassoDragDy)
+            }
+            if (abs(lassoScaleFactor - 1f) > 0.001f) {
+                canvas.scale(lassoScaleFactor, lassoScaleFactor, lassoScalePivotX, lassoScalePivotY)
+            }
             val draggedImages = doc.images.filter { it.id in selection.imageIds && doc.isLayerVisible(it.layerId) }
                 .sortedBy { layerOrderMap[it.layerId] ?: 0 }
             for (img in draggedImages) {
@@ -373,13 +384,13 @@ class TiledCanvasRenderer(
         }
 
         if (!selection.isEmpty && !selection.bounds.isEmpty) {
-            val drawBounds = if (isDraggingLasso) {
-                WorldRect(
-                    selection.bounds.minX + lassoDragDx,
-                    selection.bounds.minY + lassoDragDy,
-                    selection.bounds.maxX + lassoDragDx,
-                    selection.bounds.maxY + lassoDragDy
-                )
+            val drawBounds = if (isTransformingLasso) {
+                val b = selection.bounds
+                val x1 = lassoScalePivotX + (b.minX - lassoScalePivotX) * lassoScaleFactor + lassoDragDx
+                val y1 = lassoScalePivotY + (b.minY - lassoScalePivotY) * lassoScaleFactor + lassoDragDy
+                val x2 = lassoScalePivotX + (b.maxX - lassoScalePivotX) * lassoScaleFactor + lassoDragDx
+                val y2 = lassoScalePivotY + (b.maxY - lassoScalePivotY) * lassoScaleFactor + lassoDragDy
+                WorldRect(min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
             } else selection.bounds
             drawSelectionBounds(canvas, drawBounds, viewport.scale.toFloat())
         }
@@ -401,7 +412,9 @@ class TiledCanvasRenderer(
             drawVirtualRuler(canvas, ruler, doc.paperBackground.isDark, viewport.scale.toFloat())
         }
 
-        if (showHoverCursor && hoverWorldPos != null) {
+        if (activeEraseWorldPos != null && activeEraserRadiusWorld > 0f) {
+            drawActiveEraserCursor(canvas, activeEraseWorldPos, activeEraserRadiusWorld, viewport.scale.toFloat(), doc.paperBackground.isDark)
+        } else if (showHoverCursor && hoverWorldPos != null) {
             drawHoverCursor(canvas, hoverWorldPos, hoverRadiusWorld, viewport.scale.toFloat(), doc.paperBackground.isDark)
         }
 
@@ -2071,10 +2084,10 @@ class TiledCanvasRenderer(
         canvas.drawRoundRect(scratchRectF, 12f * inv, 12f * inv, borderPaint)
         borderPaint.pathEffect = null
 
-        val r = (5.2f * inv).coerceIn(3.5f, 11f)
+        val r = (6.4f * inv).coerceIn(4.4f, 13f)
         cardPaint.style = Paint.Style.FILL
         cardPaint.color = Color.WHITE
-        borderPaint.strokeWidth = (1.8f * inv).coerceIn(1.2f, 3.6f)
+        borderPaint.strokeWidth = (2.0f * inv).coerceIn(1.4f, 3.8f)
         canvas.drawCircle(scratchRectF.left, scratchRectF.top, r, cardPaint)
         canvas.drawCircle(scratchRectF.left, scratchRectF.top, r, borderPaint)
         canvas.drawCircle(scratchRectF.right, scratchRectF.top, r, cardPaint)
@@ -2083,6 +2096,23 @@ class TiledCanvasRenderer(
         canvas.drawCircle(scratchRectF.left, scratchRectF.bottom, r, borderPaint)
         canvas.drawCircle(scratchRectF.right, scratchRectF.bottom, r, cardPaint)
         canvas.drawCircle(scratchRectF.right, scratchRectF.bottom, r, borderPaint)
+    }
+
+    private fun drawActiveEraserCursor(canvas: Canvas, pos: Vec2, radiusWorld: Float, scale: Float, isDark: Boolean) {
+        val inv = 1f / max(0.2f, scale)
+        val drawR = max(radiusWorld, 6f * inv)
+        cardPaint.style = Paint.Style.FILL
+        cardPaint.color = if (isDark) 0x24FFFFFF else 0x162563EB
+        canvas.drawCircle(pos.x, pos.y, drawR, cardPaint)
+
+        borderPaint.color = if (isDark) 0xE6F8FAFC.toInt() else 0xCC2563EB.toInt()
+        borderPaint.strokeWidth = (1.8f * inv).coerceIn(1.2f, 4f)
+        borderPaint.pathEffect = DashPathEffect(floatArrayOf(6f * inv, 4f * inv), 0f)
+        canvas.drawCircle(pos.x, pos.y, drawR, borderPaint)
+        borderPaint.pathEffect = null
+
+        cardPaint.color = if (isDark) 0xCCFFFFFF.toInt() else 0xAA2563EB.toInt()
+        canvas.drawCircle(pos.x, pos.y, (2.2f * inv).coerceIn(1.5f, 4f), cardPaint)
     }
 
     private fun drawHoverCursor(canvas: Canvas, pos: Vec2, radiusWorld: Float, scale: Float, isDark: Boolean) {

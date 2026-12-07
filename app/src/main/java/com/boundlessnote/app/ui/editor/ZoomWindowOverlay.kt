@@ -12,6 +12,7 @@ import android.view.View
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -39,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -95,6 +98,7 @@ fun ZoomWindowOverlay(
     onCycleZoomScale: () -> Unit,
     onToggleAutoAdvance: () -> Unit,
     onClose: () -> Unit,
+    heightDp: Dp = 248.dp,
     modifier: Modifier = Modifier
 ) {
     val isDark = doc.paperBackground.isDark
@@ -104,8 +108,8 @@ fun ZoomWindowOverlay(
         darkSurface = isDark,
         modifier = modifier
             .fillMaxWidth()
-            .height(248.dp),
-        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+            .height(heightDp),
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         shadowElevation = 18.dp,
         tintBoost = 1.1f
     ) {
@@ -113,12 +117,18 @@ fun ZoomWindowOverlay(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    .padding(horizontal = 10.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("放大书写窗", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = fg)
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text("放大窗", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = fg)
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = BoundlessColors.StarSeaBlue.copy(alpha = 0.14f),
@@ -129,7 +139,7 @@ fun ZoomWindowOverlay(
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = BoundlessColors.StarSeaBlue,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                         )
                     }
                     Surface(
@@ -138,38 +148,37 @@ fun ZoomWindowOverlay(
                         modifier = Modifier.clickable(onClick = onToggleAutoAdvance)
                     ) {
                         Text(
-                            text = if (autoAdvance) "自动右移: 开" else "自动右移: 关",
-                            fontSize = 11.sp,
+                            text = if (autoAdvance) "自动右移:开" else "自动右移:关",
+                            fontSize = 10.5.sp,
                             color = if (autoAdvance) BoundlessColors.Emerald else fg.copy(alpha = 0.7f),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                         )
                     }
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    IconButton(onClick = onShiftLeft, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "左移窗口", tint = fg, modifier = Modifier.size(18.dp))
+                    IconButton(onClick = onShiftLeft, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "左移窗口", tint = fg, modifier = Modifier.size(17.dp))
                     }
-                    IconButton(onClick = onShiftRight, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "右移窗口", tint = fg, modifier = Modifier.size(18.dp))
+                    IconButton(onClick = onShiftRight, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "右移窗口", tint = fg, modifier = Modifier.size(17.dp))
                     }
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(9.dp),
                         color = BoundlessColors.StarSeaBlue.copy(alpha = 0.14f),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(9.dp))
                             .clickable(onClick = onCarriageReturn)
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .padding(horizontal = 7.dp, vertical = 4.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.AutoMirrored.Rounded.KeyboardReturn, contentDescription = "换行", tint = BoundlessColors.StarSeaBlue, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
+                            Icon(Icons.AutoMirrored.Rounded.KeyboardReturn, contentDescription = "换行", tint = BoundlessColors.StarSeaBlue, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(3.dp))
                             Text("换行", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = BoundlessColors.StarSeaBlue)
                         }
                     }
-                    Spacer(Modifier.width(4.dp))
-                    IconButton(onClick = onClose, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "关闭放大窗", tint = fg, modifier = Modifier.size(18.dp))
+                    IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Rounded.Close, contentDescription = "关闭放大窗", tint = fg, modifier = Modifier.size(17.dp))
                     }
                 }
             }
@@ -548,6 +557,15 @@ private class ZoomWritingSurfaceView(
             val zoneX = width * 0.78f
             canvas.drawRect(zoneX, 0f, width.toFloat(), height.toFloat(), advanceZoneFill)
             canvas.drawLine(zoneX, 0f, zoneX, height.toFloat(), advanceZoneLine)
+        }
+
+        if (erasing) {
+            val (scale, tx, ty) = computeMapping()
+            val sx = lastEraseX * scale + tx
+            val sy = lastEraseY * scale + ty
+            val rPx = eraserRadius.coerceIn(8f, 64f)
+            canvas.drawCircle(sx, sy, rPx, advanceZoneFill)
+            canvas.drawCircle(sx, sy, rPx, advanceZoneLine)
         }
     }
 }

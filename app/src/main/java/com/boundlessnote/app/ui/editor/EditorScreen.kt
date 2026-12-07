@@ -92,7 +92,6 @@ import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -195,9 +194,12 @@ fun EditorScreen(
     var showLassoRecolorMenu by remember { mutableStateOf(false) }
     var showSaveStickerPrompt by remember { mutableStateOf(false) }
     var showPackFramePrompt by remember { mutableStateOf(false) }
+    var showRenameNotePrompt by remember { mutableStateOf(false) }
 
     var editingTextBoxId by remember { mutableStateOf<String?>(null) }
+    var newlyCreatedTextBoxId by remember { mutableStateOf<String?>(null) }
     var editingStickyId by remember { mutableStateOf<String?>(null) }
+    var newlyCreatedStickyId by remember { mutableStateOf<String?>(null) }
     var editingImageId by remember { mutableStateOf<String?>(null) }
     var pendingInsertWorld by remember { mutableStateOf<Vec2?>(null) }
 
@@ -241,21 +243,31 @@ fun EditorScreen(
             override fun onStylusBarrelToggle() = viewModel.toggleStylusBarrelPenEraser()
             override fun onLassoSelected(selection: LassoSelection) = viewModel.setLassoSelection(selection)
             override fun onLassoTranslateLive(dx: Float, dy: Float) = viewModel.translateLassoLive(dx, dy)
+            override fun onLassoScaleAtPivot(scaleFactor: Float, pivotX: Float, pivotY: Float) =
+                viewModel.transformLassoAtPivot(scaleFactor, 0f, pivotX, pivotY)
             override fun onNodeSelected(nodeId: String?) = viewModel.selectNode(nodeId)
             override fun onNodeMoveLive(nodeId: String, dx: Float, dy: Float) = viewModel.moveNodeLive(nodeId, dx, dy)
             override fun onNodeResizeLive(nodeId: String, x: Float, y: Float, width: Float, height: Float) =
                 viewModel.resizeNodeLive(nodeId, x, y, width, height)
             override fun onCropRectChanged(rect: WorldRect) = viewModel.updateCropRectLive(rect)
             override fun onJumpToLinkedFrame(frameId: String) = viewModel.jumpToLinkedFrame(frameId)
-            override fun onTextBoxDoubleTap(id: String) { editingTextBoxId = id }
-            override fun onStickyDoubleTap(id: String) { editingStickyId = id }
+            override fun onTextBoxDoubleTap(id: String) {
+                newlyCreatedTextBoxId = null
+                editingTextBoxId = id
+            }
+            override fun onStickyDoubleTap(id: String) {
+                newlyCreatedStickyId = null
+                editingStickyId = id
+            }
             override fun onImageDoubleTap(id: String) { editingImageId = id }
             override fun onCreateTextBoxAt(wx: Float, wy: Float) {
                 val id = viewModel.addTextBox(wx, wy)
+                newlyCreatedTextBoxId = id
                 editingTextBoxId = id
             }
             override fun onCreateStickyAt(wx: Float, wy: Float) {
                 val id = viewModel.addStickyNote(wx, wy)
+                newlyCreatedStickyId = id
                 editingStickyId = id
             }
             override fun onCreateFrameRect(x: Float, y: Float, w: Float, h: Float) {
@@ -401,6 +413,7 @@ fun EditorScreen(
                 onBack = { viewModel.returnToBookshelf() },
                 onSwitchTab = { viewModel.switchTab(it) },
                 onCloseTab = { viewModel.closeTab(it) },
+                onRenameActiveNote = { showRenameNotePrompt = true },
                 onNewInfiniteTab = { viewModel.createAndOpenNote(NoteMode.INFINITE) },
                 onZoomReset100 = { viewModel.issueViewportCommand(ViewportCommand.ResetZoom100) },
                 onResetCenter100 = { viewModel.issueViewportCommand(ViewportCommand.ResetToCenter100) },
@@ -836,6 +849,8 @@ fun EditorScreen(
             }
         }
 
+        val zoomWindowHeight = (maxHeight * 0.29f).coerceIn(176.dp, 248.dp)
+
         // Live Audio Recording / Sync Playback Control Pill
         if (state.audioState.isRecording || state.audioState.activeClipId != null) {
             AudioLiveBar(
@@ -848,7 +863,12 @@ fun EditorScreen(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
-                    .padding(top = topBannerOffset, end = 12.dp)
+                    .padding(
+                        top = if (state.activeTool == EditorTool.LASSO) topBannerOffset + 46.dp else topBannerOffset,
+                        end = 12.dp,
+                        start = 12.dp
+                    )
+                    .widthIn(max = maxWidth - 24.dp)
             )
         }
 
@@ -875,7 +895,7 @@ fun EditorScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = (if (state.zoomWindowOpen) 264.dp else 20.dp) + phoneBottomDockOffset)
+                    .padding(bottom = (if (state.zoomWindowOpen) zoomWindowHeight + 14.dp else 20.dp) + phoneBottomDockOffset)
                     .widthIn(max = maxWidth - 16.dp)
             )
         }
@@ -893,10 +913,11 @@ fun EditorScreen(
                     viewModel.issueViewportCommand(ViewportCommand.CenterOnWorld(wx, wy))
                 },
                 onFitAll = { viewModel.issueViewportCommand(ViewportCommand.FitContent) },
+                compact = isCompactWidth,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .navigationBarsPadding()
-                    .padding(end = 12.dp, bottom = (if (state.zoomWindowOpen) 262.dp else 16.dp) + phoneBottomDockOffset)
+                    .padding(end = 12.dp, bottom = (if (state.zoomWindowOpen) zoomWindowHeight + 12.dp else 16.dp) + phoneBottomDockOffset)
             )
         }
 
@@ -1013,6 +1034,7 @@ fun EditorScreen(
                 onCycleZoomScale = { viewModel.cycleZoomWindowScale() },
                 onToggleAutoAdvance = { viewModel.toggleZoomAutoAdvance() },
                 onClose = { viewModel.toggleZoomWindow() },
+                heightDp = zoomWindowHeight,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
@@ -1020,7 +1042,7 @@ fun EditorScreen(
             )
         }
 
-        // Topmost Floating Popovers with Click-Outside-To-Dismiss Scrim
+        // Topmost Floating Popovers with Click-Outside-To-Dismiss Scrim & Smart Proximity Placement
         val anyFloatingPopoverOpen = showToolbarScalePopover ||
             showRecentPhotosPopover ||
             showPenPopover ||
@@ -1045,19 +1067,58 @@ fun EditorScreen(
             )
         }
 
-        val popoverTop = if (state.isFocusMode) 76.dp else 130.dp
+        var popoverW by remember { mutableIntStateOf(0) }
+        var popoverH by remember { mutableIntStateOf(0) }
+        val popoverMaxHeight = (maxHeight * 0.54f).coerceAtLeast(180.dp)
         val popoverAnchorModifier = if (isPhoneLayout) {
             Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(horizontal = 10.dp, vertical = 10.dp)
+                .padding(horizontal = 10.dp, vertical = 8.dp)
                 .padding(bottom = phoneBottomDockOffset)
+                .heightIn(max = popoverMaxHeight)
         } else {
+            val gapPx = with(density) { 8.dp.toPx() }
+            val estW = if (popoverW > 0) popoverW.toFloat() else with(density) { 280.dp.toPx() }
+            val estH = if (popoverH > 0) popoverH.toFloat() else with(density) { 190.dp.toPx() }
+            val safeMinX = marginPx
+            val safeMaxX = (containerWPx - estW - marginPx).coerceAtLeast(safeMinX)
+            val safeMinY = statusBarPx + marginPx
+            val safeMaxY = (containerHPx - estH - marginPx).coerceAtLeast(safeMinY)
+            val tbCenterX = clampedToolbarX + toolbarW * 0.5f
+            val tbCenterY = clampedToolbarY + toolbarH * 0.5f
+
+            val (px, py) = when {
+                isToolbarVertical && tbCenterX < containerWPx * 0.5f -> {
+                    val x = (clampedToolbarX + toolbarW + gapPx).coerceIn(safeMinX, safeMaxX)
+                    val y = (tbCenterY - estH * 0.5f).coerceIn(safeMinY, safeMaxY)
+                    x to y
+                }
+                isToolbarVertical -> {
+                    val x = (clampedToolbarX - estW - gapPx).coerceIn(safeMinX, safeMaxX)
+                    val y = (tbCenterY - estH * 0.5f).coerceIn(safeMinY, safeMaxY)
+                    x to y
+                }
+                else -> {
+                    val x = (tbCenterX - estW * 0.5f).coerceIn(safeMinX, safeMaxX)
+                    val belowY = clampedToolbarY + toolbarH + gapPx
+                    val aboveY = clampedToolbarY - estH - gapPx
+                    val y = if (belowY + estH <= containerHPx - marginPx || aboveY < safeMinY) {
+                        belowY.coerceIn(safeMinY, safeMaxY)
+                    } else {
+                        aboveY.coerceIn(safeMinY, safeMaxY)
+                    }
+                    x to y
+                }
+            }
             Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(horizontal = 10.dp)
-                .padding(top = popoverTop)
+                .align(Alignment.TopStart)
+                .offset { IntOffset(px.roundToInt(), py.roundToInt()) }
+                .onSizeChanged {
+                    popoverW = it.width
+                    popoverH = it.height
+                }
+                .heightIn(max = popoverMaxHeight)
         }
 
         if (showToolbarScalePopover) {
@@ -1124,6 +1185,8 @@ fun EditorScreen(
                 onModeChange = { viewModel.setEraserMode(it) },
                 onRadiusChange = { viewModel.setEraserRadius(it) },
                 onDismiss = { showEraserPopover = false },
+                clearPageLabel = if (doc.mode == NoteMode.PAGED) "清空第 ${state.currentPagedPageIndex + 1} 页" else "清空当前画布",
+                onClearCurrentPage = { viewModel.clearCurrentPageOrCanvas() },
                 modifier = popoverAnchorModifier
             )
         }
@@ -1265,10 +1328,12 @@ fun EditorScreen(
             onRefreshRecentPhotos = { viewModel.refreshRecentPhotos(limit = 8) },
             onInsertText = {
                 val id = viewModel.addTextBox(target.x, target.y)
+                newlyCreatedTextBoxId = id
                 editingTextBoxId = id
             },
             onInsertSticky = {
                 val id = viewModel.addStickyNote(target.x, target.y)
+                newlyCreatedStickyId = id
                 editingStickyId = id
             },
             onInsertImage = { onPickImage(target.x, target.y) },
@@ -1286,14 +1351,26 @@ fun EditorScreen(
                 item = item,
                 frames = doc.frames,
                 onSave = { t, c, fs, linkId, locked ->
-                    viewModel.updateTextBox(id, t, c, fs, linkId, locked)
+                    if (t.isBlank() && newlyCreatedTextBoxId == id) {
+                        viewModel.discardEmptyTextBox(id)
+                    } else {
+                        viewModel.updateTextBox(id, t, c, fs, linkId, locked)
+                    }
+                    newlyCreatedTextBoxId = null
                     editingTextBoxId = null
                 },
                 onDelete = {
                     viewModel.deleteTextBox(id)
+                    newlyCreatedTextBoxId = null
                     editingTextBoxId = null
                 },
-                onDismiss = { editingTextBoxId = null }
+                onDismiss = {
+                    if (newlyCreatedTextBoxId == id && item.text.isBlank()) {
+                        viewModel.discardEmptyTextBox(id)
+                    }
+                    newlyCreatedTextBoxId = null
+                    editingTextBoxId = null
+                }
             )
         }
     }
@@ -1305,14 +1382,26 @@ fun EditorScreen(
                 item = item,
                 frames = doc.frames,
                 onSave = { t, bg, linkId, locked ->
-                    viewModel.updateStickyNote(id, t, bg, linkId, locked)
+                    if (t.isBlank() && newlyCreatedStickyId == id) {
+                        viewModel.discardEmptyStickyNote(id)
+                    } else {
+                        viewModel.updateStickyNote(id, t, bg, linkId, locked)
+                    }
+                    newlyCreatedStickyId = null
                     editingStickyId = null
                 },
                 onDelete = {
                     viewModel.deleteStickyNote(id)
+                    newlyCreatedStickyId = null
                     editingStickyId = null
                 },
-                onDismiss = { editingStickyId = null }
+                onDismiss = {
+                    if (newlyCreatedStickyId == id && item.text.isBlank()) {
+                        viewModel.discardEmptyStickyNote(id)
+                    }
+                    newlyCreatedStickyId = null
+                    editingStickyId = null
+                }
             )
         }
     }
@@ -1357,6 +1446,23 @@ fun EditorScreen(
             onDismiss = { showPackFramePrompt = false }
         )
     }
+
+    if (showRenameNotePrompt) {
+        SimpleNamePromptDialog(
+            title = "重命名当前笔记",
+            placeholder = "输入新的笔记名称",
+            initialValue = doc.title,
+            onConfirm = { newTitle ->
+                val trimmed = newTitle.trim()
+                if (trimmed.isNotEmpty() && trimmed != doc.title) {
+                    viewModel.renameNote(doc.id, trimmed)
+                    viewModel.postMessage("已重命名为「$trimmed」")
+                }
+                showRenameNotePrompt = false
+            },
+            onDismiss = { showRenameNotePrompt = false }
+        )
+    }
 }
 
 @Composable
@@ -1385,7 +1491,9 @@ private fun AudioLiveBar(
             }
         } else {
             Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp).width(260.dp),
+                modifier = Modifier
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .widthIn(min = 188.dp, max = 252.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -1423,6 +1531,7 @@ private fun TopEditorBar(
     onBack: () -> Unit,
     onSwitchTab: (Int) -> Unit,
     onCloseTab: (Int) -> Unit,
+    onRenameActiveNote: () -> Unit,
     onNewInfiniteTab: () -> Unit,
     onZoomReset100: () -> Unit,
     onResetCenter100: () -> Unit,
@@ -1492,7 +1601,9 @@ private fun TopEditorBar(
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(tabBg)
                                 .border(1.dp, tabBorder, RoundedCornerShape(16.dp))
-                                .liquidBounceClickable(pressedScale = 0.96f) { onSwitchTab(idx) }
+                                .liquidBounceClickable(pressedScale = 0.96f) {
+                                    if (selected) onRenameActiveNote() else onSwitchTab(idx)
+                                }
                                 .padding(start = 11.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -1512,8 +1623,17 @@ private fun TopEditorBar(
                                 color = if (selected) fg else subFg,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.width(130.dp)
+                                modifier = Modifier.widthIn(max = 130.dp)
                             )
+                            if (selected) {
+                                Spacer(Modifier.width(4.dp))
+                                Icon(
+                                    Icons.Rounded.Edit,
+                                    contentDescription = "点击重命名",
+                                    tint = subFg.copy(alpha = 0.72f),
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
                             IconButton(onClick = { onCloseTab(idx) }, modifier = Modifier.size(20.dp)) {
                                 Icon(Icons.Rounded.Close, contentDescription = "关闭标签", tint = subFg, modifier = Modifier.size(13.dp))
                             }
@@ -1769,6 +1889,14 @@ private fun TopEditorBar(
                         }
                         HorizontalDivider()
                         DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                            text = { Text("重命名当前笔记") },
+                            onClick = {
+                                showTabSwitcherMenu = false
+                                onRenameActiveNote()
+                            }
+                        )
+                        DropdownMenuItem(
                             leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null) },
                             text = { Text("新建无界标签") },
                             onClick = {
@@ -1869,6 +1997,11 @@ private fun TopEditorBar(
                         Icon(Icons.Rounded.MoreHoriz, contentDescription = "更多功能", tint = fg, modifier = Modifier.size(20.dp))
                     }
                     DropdownMenu(expanded = showOverflowMenu, onDismissRequest = { showOverflowMenu = false }) {
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                            text = { Text("重命名当前笔记") },
+                            onClick = { showOverflowMenu = false; onRenameActiveNote() }
+                        )
                         DropdownMenuItem(
                             leadingIcon = { Icon(Icons.Rounded.CenterFocusStrong, contentDescription = null, tint = BoundlessColors.StarSeaBlue) },
                             text = { Text("一键复位（100% 居中 · 当前 ${state.zoomPercent}%）") },
@@ -2313,51 +2446,70 @@ private fun ToolbarScalePopover(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val fg = if (darkSurface) Color(0xFFF0F2F5) else BoundlessColors.InkPrimary
     val subFg = if (darkSurface) Color(0xFF9AA3B2) else BoundlessColors.InkSecondary
+    val dividerColor = if (darkSurface) Color(0x26FFFFFF) else Color(0x180F172A)
 
     GlassPillSurface(
         darkSurface = darkSurface,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(18.dp),
         shadowElevation = 14.dp,
+        tintBoost = 1.08f,
         modifier = modifier
             .fillMaxWidth()
-            .widthIn(max = 308.dp)
+            .widthIn(max = 258.dp)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 11.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("工具栏位置与缩放", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = fg)
-                TextButton(onClick = onDismiss) { Text("完成") }
+                Text("缩放", fontSize = 11.sp, color = subFg)
+                Slider(
+                    value = scale.coerceIn(0.72f, 1.35f),
+                    onValueChange = onScaleChange,
+                    valueRange = 0.72f..1.35f,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(24.dp)
+                )
+                Text(
+                    text = "${(scale * 100).roundToInt()}%",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = BoundlessColors.StarSeaBlue
+                )
             }
-            Text("拖动抓手移至屏幕左/右边缘会自动吸附贴边竖排，移回中间自动恢复横排；拖动缩放钮或双指捏合可调大小。", fontSize = 11.sp, color = subFg)
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("缩放比例", fontSize = 12.sp, color = subFg)
-                Text("${(scale * 100).roundToInt()}%", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = BoundlessColors.StarSeaBlue)
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
+                CompactOptionPill("紧凑 82%", scale < 0.88f, darkSurface, { onScaleChange(0.82f) }, Modifier.weight(1f))
+                CompactOptionPill("标准 100%", scale in 0.92f..1.08f, darkSurface, { onScaleChange(1.0f) }, Modifier.weight(1f))
+                CompactOptionPill("放大 120%", scale > 1.12f, darkSurface, { onScaleChange(1.20f) }, Modifier.weight(1f))
             }
-            Slider(value = scale.coerceIn(0.72f, 1.35f), onValueChange = onScaleChange, valueRange = 0.72f..1.35f)
+
+            HorizontalDivider(color = dividerColor)
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                FilterChip(selected = scale < 0.88f, onClick = { onScaleChange(0.82f) }, label = { Text("紧凑 82%", fontSize = 11.sp) })
-                FilterChip(selected = scale in 0.92f..1.08f, onClick = { onScaleChange(1.0f) }, label = { Text("标准 100%", fontSize = 11.sp) })
-                FilterChip(selected = scale > 1.12f, onClick = { onScaleChange(1.20f) }, label = { Text("放大 120%", fontSize = 11.sp) })
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                FilterChip(
+                CompactOptionPill(
+                    label = if (vertical) "切换横排" else "切换竖排",
                     selected = vertical,
-                    onClick = onToggleVertical,
-                    label = { Text(if (vertical) "切换横排" else "切换竖排", fontSize = 12.sp) },
+                    darkSurface = darkSurface,
+                    onClick = { onToggleVertical(); onDismiss() },
                     modifier = Modifier.weight(1f)
                 )
-                TextButton(onClick = onReset, modifier = Modifier.weight(1f)) {
-                    Text("恢复默认居中", fontSize = 12.sp)
-                }
+                CompactOptionPill(
+                    label = "恢复默认",
+                    selected = false,
+                    darkSurface = darkSurface,
+                    onClick = onReset,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }
@@ -2383,6 +2535,13 @@ private fun PenSlotButton(
         selected && !isDark -> Color(0xF5FFFFFF)
         else -> Color.Transparent
     }
+    val r = (colorArgb shr 16) and 0xFF
+    val g = (colorArgb shr 8) and 0xFF
+    val b = colorArgb and 0xFF
+    val luminance = 0.299f * r + 0.587f * g + 0.114f * b
+    val onDotTint = if (luminance > 186f) Color(0xFF1E293B) else Color.White
+    val swatchBorder = if (selected) BoundlessColors.StarSeaBlue else if (isDark) Color(0x55FFFFFF) else Color(0x33000000)
+
     Box(
         modifier = Modifier
             .size((38f * scaleFactor).dp)
@@ -2392,25 +2551,100 @@ private fun PenSlotButton(
             .liquidBounceClickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        val dotSize = ((width.coerceIn(3f, 22f) * 0.55f + 9f).coerceIn(11f, 21f) * scaleFactor).dp
-        Box(
-            modifier = Modifier
-                .size(dotSize)
-                .clip(if (brushType == BrushType.HIGHLIGHTER) RoundedCornerShape((4f * scaleFactor).dp) else CircleShape)
-                .background(Color(colorArgb).copy(alpha = if (brushType == BrushType.HIGHLIGHTER) 0.72f else 1f))
-                .border(
-                    width = if (selected) 2.dp else 1.dp,
-                    color = if (selected) BoundlessColors.StarSeaBlue else if (isDark) Color(0x55FFFFFF) else Color(0x33000000),
-                    shape = if (brushType == BrushType.HIGHLIGHTER) RoundedCornerShape((4f * scaleFactor).dp) else CircleShape
+        when (brushType) {
+            BrushType.HIGHLIGHTER -> {
+                // Wide translucent rounded chisel swatch clearly distinct from round ink pens
+                val barW = ((width.coerceIn(10f, 36f) * 0.22f + 16f).coerceIn(17f, 24f) * scaleFactor).dp
+                val barH = (12.5f * scaleFactor).dp
+                Box(
+                    modifier = Modifier
+                        .size(width = barW, height = barH)
+                        .clip(RoundedCornerShape((4.5f * scaleFactor).dp))
+                        .background(Color(colorArgb).copy(alpha = 0.72f))
+                        .border(if (selected) 2.dp else 1.dp, swatchBorder, RoundedCornerShape((4.5f * scaleFactor).dp))
                 )
-        )
-        if (brushType == BrushType.PENCIL || brushType == BrushType.LASER) {
-            Icon(
-                imageVector = if (brushType == BrushType.PENCIL) Icons.Rounded.Draw else Icons.Rounded.Gesture,
-                contentDescription = brushType.displayName,
-                tint = Color.White,
-                modifier = Modifier.size((10f * scaleFactor).dp)
-            )
+            }
+            BrushType.LASER -> {
+                val outerSize = (22f * scaleFactor).dp
+                Box(
+                    modifier = Modifier
+                        .size(outerSize)
+                        .clip(CircleShape)
+                        .background(Color(0x38EF4444))
+                        .border(if (selected) 2.dp else 1.2.dp, if (selected) BoundlessColors.StarSeaBlue else Color(0xCCEF4444), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size((14f * scaleFactor).dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFEF4444)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Gesture,
+                            contentDescription = brushType.displayName,
+                            tint = Color.White,
+                            modifier = Modifier.size((9.5f * scaleFactor).dp)
+                        )
+                    }
+                }
+            }
+            BrushType.FOUNTAIN_PEN -> {
+                val dotSize = ((width.coerceIn(2f, 18f) * 0.42f + 14.5f).coerceIn(15.5f, 22f) * scaleFactor).dp
+                Box(
+                    modifier = Modifier
+                        .size(dotSize)
+                        .clip(CircleShape)
+                        .background(Color(colorArgb))
+                        .border(if (selected) 2.dp else 1.dp, swatchBorder, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = brushType.displayName,
+                        tint = onDotTint,
+                        modifier = Modifier.size((10f * scaleFactor).dp)
+                    )
+                }
+            }
+            BrushType.PENCIL -> {
+                val dotSize = ((width.coerceIn(2f, 18f) * 0.42f + 14.5f).coerceIn(15.5f, 22f) * scaleFactor).dp
+                Box(
+                    modifier = Modifier
+                        .size(dotSize)
+                        .clip(CircleShape)
+                        .background(Color(colorArgb).copy(alpha = 0.85f))
+                        .border(if (selected) 2.dp else 1.dp, swatchBorder, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Draw,
+                        contentDescription = brushType.displayName,
+                        tint = onDotTint,
+                        modifier = Modifier.size((10f * scaleFactor).dp)
+                    )
+                }
+            }
+            BrushType.BALLPOINT -> {
+                val dotSize = ((width.coerceIn(2f, 18f) * 0.48f + 11.5f).coerceIn(12.5f, 21f) * scaleFactor).dp
+                Box(
+                    modifier = Modifier
+                        .size(dotSize)
+                        .clip(CircleShape)
+                        .background(Color(colorArgb))
+                        .border(if (selected) 2.dp else 1.dp, swatchBorder, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    // Subtle metallic roller-tip highlight distinguishes Ballpoint from Fountain Pen
+                    Box(
+                        modifier = Modifier
+                            .size((4.5f * scaleFactor).dp)
+                            .clip(CircleShape)
+                            .background(onDotTint.copy(alpha = 0.85f))
+                    )
+                }
+            }
         }
     }
 }
@@ -2907,7 +3141,7 @@ private fun LassoActionPill(
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
-                text = if (isCompact) "已选 $count 项" else "已选 $count 项 · 拖动蓝框可移动",
+                text = if (isCompact) "已选 $count 项" else "已选 $count 项 · 拖框移动 · 拖角缩放",
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = BoundlessColors.StarSeaBlue,
@@ -2953,10 +3187,11 @@ private fun LassoActionPill(
 private fun SimpleNamePromptDialog(
     title: String,
     placeholder: String,
+    initialValue: String = "",
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var input by remember { mutableStateOf("") }
+    var input by remember(title, initialValue) { mutableStateOf(initialValue) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title, fontWeight = FontWeight.SemiBold) },

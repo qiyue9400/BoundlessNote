@@ -93,4 +93,15 @@ class UndoRedoManager(private val maxHistory: Int = 100) {
         undoStack.addLast(CanvasSnapshot.from(current))
         return next.applyTo(current)
     }
+
+    /**
+     * Pops the most recent undo snapshot only when it matches [targetDoc] exactly
+     * (used when silently discarding a newly created empty TextBox/StickyNote on Cancel).
+     */
+    fun discardLatestIfMatches(targetDoc: NoteDocument) {
+        val top = undoStack.lastOrNull() ?: return
+        if (top == CanvasSnapshot.from(targetDoc)) {
+            undoStack.removeLast()
+        }
+    }
 }

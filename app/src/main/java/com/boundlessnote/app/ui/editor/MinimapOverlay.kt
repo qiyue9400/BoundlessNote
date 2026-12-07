@@ -60,6 +60,7 @@ fun MinimapOverlay(
     onToggleExpanded: () -> Unit,
     onJumpToWorld: (Float, Float) -> Unit,
     onFitAll: () -> Unit,
+    compact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val isDark = document.paperBackground.isDark
@@ -67,23 +68,26 @@ fun MinimapOverlay(
     if (!expanded) {
         GlassPillSurface(
             darkSurface = isDark,
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(16.dp),
             modifier = modifier.clickable(onClick = onToggleExpanded)
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.padding(
+                    horizontal = if (compact) 9.dp else 12.dp,
+                    vertical = if (compact) 6.dp else 8.dp
+                ),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Map,
                     contentDescription = "展开小地图",
                     tint = if (isDark) Color(0xFFEAECEF) else BoundlessColors.InkPrimary,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(if (compact) 14.dp else 16.dp)
                 )
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(if (compact) 4.dp else 6.dp))
                 Text(
                     text = "小地图",
-                    fontSize = 12.sp,
+                    fontSize = if (compact) 11.sp else 12.sp,
                     fontWeight = FontWeight.Medium,
                     color = if (isDark) Color(0xFFEAECEF) else BoundlessColors.InkPrimary
                 )
@@ -114,48 +118,48 @@ fun MinimapOverlay(
 
     GlassPillSurface(
         darkSurface = isDark,
-        shape = RoundedCornerShape(18.dp),
-        modifier = modifier.width(216.dp)
+        shape = RoundedCornerShape(if (compact) 15.dp else 18.dp),
+        modifier = modifier.width(if (compact) 160.dp else 216.dp)
     ) {
-        Column(modifier = Modifier.padding(8.dp)) {
+        Column(modifier = Modifier.padding(if (compact) 6.dp else 8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "画布小地图",
-                    fontSize = 11.sp,
+                    text = if (compact) "小地图" else "画布小地图",
+                    fontSize = if (compact) 10.5.sp else 11.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = if (isDark) Color(0xFFD1D5DB) else BoundlessColors.InkSecondary,
                     modifier = Modifier.padding(start = 4.dp)
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onFitAll, modifier = Modifier.size(24.dp)) {
+                    IconButton(onClick = onFitAll, modifier = Modifier.size(if (compact) 22.dp else 24.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.CenterFocusStrong,
                             contentDescription = "适配全部内容",
                             tint = BoundlessColors.StarSeaBlue,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(if (compact) 14.dp else 15.dp)
                         )
                     }
-                    IconButton(onClick = onToggleExpanded, modifier = Modifier.size(24.dp)) {
+                    IconButton(onClick = onToggleExpanded, modifier = Modifier.size(if (compact) 22.dp else 24.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = "收起小地图",
                             tint = if (isDark) Color(0xFF9CA3AF) else BoundlessColors.InkSecondary,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(if (compact) 14.dp else 15.dp)
                         )
                     }
                 }
             }
 
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(if (compact) 3.dp else 4.dp))
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(126.dp)
+                    .height(if (compact) 92.dp else 126.dp)
             ) {
                 Canvas(
                     modifier = Modifier

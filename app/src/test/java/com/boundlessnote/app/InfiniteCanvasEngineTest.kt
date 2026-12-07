@@ -1173,4 +1173,66 @@ class InfiniteCanvasEngineTest {
         assertEquals(100f, clamped.width, 1e-3f)
         assertEquals(56f, clamped.height, 1e-3f)
     }
+
+    @Test
+    fun lassoCornerPivotScalingPreservesAnchorCornerAndUpdatesStrokeCacheKey() {
+        val pts = listOf(StrokePoint(100f, 100f), StrokePoint(200f, 200f))
+        val stroke = Stroke(id = "s_corner", points = pts, baseWidth = 4f, bounds = Stroke.computeBounds(pts, 6f))
+        val tb = TextBoxItem(id = "tb_corner", x = 100f, y = 100f, width = 100f, height = 80f, text = "标题", fontSize = 18f)
+        val doc = NoteDocument(strokes = listOf(stroke), textBoxes = listOf(tb))
+        val sel = LassoSelection(
+            strokeIds = setOf("s_corner"),
+            textBoxIds = setOf("tb_corner"),
+            bounds = stroke.bounds.union(tb.bounds)
+        )
+        val keyBefore = TiledCanvasRenderer.computeStrokeGeometryKey(stroke)
+
+        // Anchor at Top-Left (minX, minY) while dragging Bottom-Right outward to 1.5x
+        val pivotX = sel.bounds.minX
+        val pivotY = sel.bounds.minY
+        val scaledDoc = LassoEngine.transformSelection(doc, sel, 1.5f, 0f, pivotX, pivotY)
+        val scaledStroke = scaledDoc.strokes.first()
+        val scaledTb = scaledDoc.textBoxes.first()
+
+        // Distances from anchor scale by 1.5x
+        assertEquals(pivotX + (200f - pivotX) * 1.5f, scaledStroke.points.last().x, 1e-2f)
+        assertEquals(pivotY + (200f - pivotY) * 1.5f, scaledStroke.points.last().y, 1e-2f)
+        assertEquals(6f, scaledStroke.baseWidth, 1e-2f)
+        assertEquals(150f, scaledTb.width, 1e-2f)
+        assertEquals(120f, scaledTb.height, 1e-2f)
+        assertEquals(27f, scaledTb.fontSize, 1e-2f)
+        assertTrue(
+            "Stroke geometry cache key must invalidate after corner-pivot scaling",
+            keyBefore != TiledCanvasRenderer.computeStrokeGeometryKey(scaledStroke)
+        )
+    }
+
+    @Test
+    fun undoRedoDiscardLatestIfMatchesOnlyPopsExactEmptyCardSnapshot() {
+        val mgr = UndoRedoManager()
+        val d0 = NoteDocument(title = "note")
+        val s1 = Stroke(id = "s1", points = listOf(StrokePoint(10f, 10f), StrokePoint(40f, 40f)))
+        val d1 = d0.copy(strokes = listOf(s1))
+
+        // Real edit: draw stroke s1
+        mgr.recordBeforeMutation(d0)
+        assertEquals(1, mgr.undoDepth)
+
+        // User taps Text tool creating an empty TextBox, then immediately cancels
+        mgr.recordBeforeMutation(d1)
+        assertEquals(2, mgr.undoDepth)
+        val d2WithEmpty = d1.copy(textBoxes = listOf(TextBoxItem(id = "tb_empty", x = 0f, y = 0f, text = "")))
+        val d2Cleaned = d2WithEmpty.copy(textBoxes = emptyList())
+
+        // Exact match with d1 pops ONLY the redundant empty-box snapshot; real stroke undo remains intact!
+        mgr.discardLatestIfMatches(d2Cleaned)
+        assertEquals(1, mgr.undoDepth)
+
+        // Non-matching doc must NOT pop the remaining real undo snapshot
+        mgr.discardLatestIfMatches(d2Cleaned)
+        assertEquals(1, mgr.undoDepth)
+        val undone = mgr.undo(d2Cleaned)
+        assertNotNull(undone)
+        assertTrue(undone!!.strokes.isEmpty())
+    }
 }

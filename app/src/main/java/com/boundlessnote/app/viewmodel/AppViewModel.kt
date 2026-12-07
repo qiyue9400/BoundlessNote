@@ -1296,10 +1296,36 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearPagedPage(pageIndex: Int) {
-        mutateActiveDocument(recordUndo = true) { doc ->
+        mutateActiveDocument(recordUndo = true, clearSelection = true) { doc ->
             PagedNotebookPolicy.clearPage(doc, pageIndex)
         }
-        postMessage("已清空第 ${pageIndex + 1} 页内容")
+        _uiState.update { it.copy(selectedNodeId = null, croppingImageId = null, cropWorldRect = null) }
+        postMessage("已清空第 ${pageIndex + 1} 页内容（可撤销恢复）")
+    }
+
+    fun clearCurrentPageOrCanvas() {
+        val state = _uiState.value
+        val doc = state.activeDocument ?: return
+        if (doc.mode == NoteMode.PAGED) {
+            clearPagedPage(state.currentPagedPageIndex)
+            return
+        }
+        mutateActiveDocument(recordUndo = true, clearSelection = true) { cur ->
+            val keptTextBoxes = cur.textBoxes.filter { it.locked || !cur.isLayerVisible(it.layerId) || cur.isLayerLocked(it.layerId) }
+            val keptStickies = cur.stickyNotes.filter { it.locked || !cur.isLayerVisible(it.layerId) || cur.isLayerLocked(it.layerId) }
+            val keptImages = cur.images.filter { it.locked || !cur.isLayerVisible(it.layerId) || cur.isLayerLocked(it.layerId) }
+            val keptNodeIds = (keptTextBoxes.map { it.id } + keptStickies.map { it.id } + keptImages.map { it.id }).toSet()
+            cur.copy(
+                strokes = cur.strokes.filter { !cur.isLayerVisible(it.layerId) || cur.isLayerLocked(it.layerId) },
+                tapes = cur.tapes.filter { !cur.isLayerVisible(it.layerId) || cur.isLayerLocked(it.layerId) },
+                textBoxes = keptTextBoxes,
+                stickyNotes = keptStickies,
+                images = keptImages,
+                connectors = cur.connectors.filter { it.fromNodeId in keptNodeIds && it.toNodeId in keptNodeIds }
+            )
+        }
+        _uiState.update { it.copy(selectedNodeId = null, croppingImageId = null, cropWorldRect = null) }
+        postMessage("已清空当前画布（可撤销恢复）")
     }
 
     fun deletePagedPage(pageIndex: Int) {
@@ -1356,6 +1382,30 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         _uiState.update { it.copy(selectedNodeId = null) }
         postMessage("已删除文本框")
+    }
+
+    /**
+     * Silently cleans up a freshly created empty TextBox if the user cancels/dismisses before typing anything.
+     */
+    fun discardEmptyTextBox(id: String) {
+        _uiState.update { state ->
+            val tab = state.activeTab ?: return@update state
+            val target = tab.document.textBoxes.firstOrNull { it.id == id } ?: return@update state
+            if (target.text.isNotBlank()) return@update state
+            val cleanedDoc = tab.document.copy(
+                textBoxes = tab.document.textBoxes.filterNot { it.id == id },
+                connectors = tab.document.connectors.filterNot { it.fromNodeId == id || it.toNodeId == id }
+            )
+            tab.undoRedo.discardLatestIfMatches(cleanedDoc)
+            val newTabs = state.openTabs.toMutableList().apply {
+                this[state.activeTabIndex] = tab.copy(document = cleanedDoc, revision = tab.revision + 1)
+            }
+            state.copy(
+                openTabs = newTabs,
+                selectedNodeId = if (state.selectedNodeId == id) null else state.selectedNodeId
+            )
+        }
+        scheduleAutoSave()
     }
 
     fun adjustTextBoxFontSize(id: String, deltaSp: Float) {
@@ -1431,6 +1481,30 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         _uiState.update { it.copy(selectedNodeId = null) }
         postMessage("已删除便利贴")
+    }
+
+    /**
+     * Silently cleans up a freshly created empty StickyNote if the user cancels/dismisses before typing anything.
+     */
+    fun discardEmptyStickyNote(id: String) {
+        _uiState.update { state ->
+            val tab = state.activeTab ?: return@update state
+            val target = tab.document.stickyNotes.firstOrNull { it.id == id } ?: return@update state
+            if (target.text.isNotBlank()) return@update state
+            val cleanedDoc = tab.document.copy(
+                stickyNotes = tab.document.stickyNotes.filterNot { it.id == id },
+                connectors = tab.document.connectors.filterNot { it.fromNodeId == id || it.toNodeId == id }
+            )
+            tab.undoRedo.discardLatestIfMatches(cleanedDoc)
+            val newTabs = state.openTabs.toMutableList().apply {
+                this[state.activeTabIndex] = tab.copy(document = cleanedDoc, revision = tab.revision + 1)
+            }
+            state.copy(
+                openTabs = newTabs,
+                selectedNodeId = if (state.selectedNodeId == id) null else state.selectedNodeId
+            )
+        }
+        scheduleAutoSave()
     }
 
     fun selectNode(nodeId: String?) {
@@ -1706,6 +1780,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (tab.selection.isEmpty) return
         val pivotX = tab.selection.bounds.centerX
         val pivotY = tab.selection.bounds.centerY
+        transformLassoAtPivot(scaleFactor, angleRad, pivotX, pivotY)
+    }
+
+    fun transformLassoAtPivot(scaleFactor: Float, angleRad: Float, pivotX: Float, pivotY: Float) {
+        val tab = _uiState.value.activeTab ?: return
+        if (tab.selection.isEmpty) return
         mutateActiveDocument(recordUndo = true) { doc ->
             LassoEngine.transformSelection(doc, tab.selection, scaleFactor, angleRad, pivotX, pivotY)
         }

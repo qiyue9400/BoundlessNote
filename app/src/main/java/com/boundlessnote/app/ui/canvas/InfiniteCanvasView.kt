@@ -221,6 +221,10 @@ class InfiniteCanvasView(
     private val lassoPolygon = ArrayList<Vec2>()
     private var lassoRectStart: Vec2? = null
     private var lassoPreviewRect: WorldRect? = null
+    private var lassoDragOriginWorldX = 0f
+    private var lassoDragOriginWorldY = 0f
+    private var lassoDragOffsetX = 0f
+    private var lassoDragOffsetY = 0f
     private var lastDragWorldX = 0f
     private var lastDragWorldY = 0f
     private var dragNodeId: String? = null
@@ -743,6 +747,8 @@ class InfiniteCanvasView(
                     lassoPolygon.clear()
                     lassoRectStart = null
                     lassoPreviewRect = null
+                    lassoDragOffsetX = 0f
+                    lassoDragOffsetY = 0f
 
                     activePointerId = event.getPointerId(newIdx)
                     activePointerIsStylus = true
@@ -971,18 +977,9 @@ class InfiniteCanvasView(
                         if (idx >= 0) {
                             val wx = viewport.screenToWorldX(event.getX(idx))
                             val wy = viewport.screenToWorldY(event.getY(idx))
-                            val dx = wx - lastDragWorldX
-                            val dy = wy - lastDragWorldY
-                            if (hypot(dx.toDouble(), dy.toDouble()) > 0.5) {
-                                if (!dragUndoRecorded) {
-                                    callbacks.onRecordUndoCheckpoint()
-                                    dragUndoRecorded = true
-                                }
-                                callbacks.onLassoTranslateLive(dx, dy)
-                                lastDragWorldX = wx
-                                lastDragWorldY = wy
-                                invalidate()
-                            }
+                            lassoDragOffsetX = wx - lassoDragOriginWorldX
+                            lassoDragOffsetY = wy - lassoDragOriginWorldY
+                            invalidate()
                         }
                     }
 
@@ -1015,14 +1012,15 @@ class InfiniteCanvasView(
                         if (idx >= 0 && nodeId != null && handle != null && orig != null) {
                             val wx = viewport.screenToWorldX(event.getX(idx))
                             val wy = viewport.screenToWorldY(event.getY(idx))
+                            val isImg = resizePreserveAspect
                             val resized = ImageTransformEngine.resizeRectByHandle8(
                                 orig = orig,
                                 handle = handle,
                                 wx = wx,
                                 wy = wy,
-                                preserveAspectOnCorners = resizePreserveAspect,
-                                minW = 56f,
-                                minH = 44f
+                                preserveAspectOnCorners = isImg,
+                                minW = if (isImg) 56f else 100f,
+                                minH = if (isImg) 44f else 56f
                             )
                             if (!dragUndoRecorded) {
                                 callbacks.onRecordUndoCheckpoint()
@@ -1189,7 +1187,9 @@ class InfiniteCanvasView(
             return
         }
 
-        val handleHitRadius = (26f / viewport.scale.toFloat()).coerceIn(14f, 44f)
+        val density = resources.displayMetrics.density
+        val handleHitRadius = (22f * density / viewport.scale.toFloat()).coerceIn(18f, 68f)
+        val lassoHitPad = (26f * density / viewport.scale.toFloat()).coerceIn(22f, 96f)
 
         // Priority 1: Active Interactive Rectangular Image Crop Mode (BOTH Stylus & Finger drag the 8 crop handles!)
         val activeCropId = croppingImageId
@@ -1221,47 +1221,14 @@ class InfiniteCanvasView(
             }
         }
 
-        // Priority 2: Selected Unlocked Image Direct Control (BOTH Stylus & Finger immediately control 8 handles & drag!)
-        val currentSelId = selectedNodeId
-        if (currentSelId != null && intent != TouchIntent.EYEDROPPER) {
-            val selImg = document.images.firstOrNull { it.id == currentSelId && document.isLayerVisible(it.layerId) }
-            if (selImg != null) {
-                val imgEditable = !selImg.locked && !document.isLayerLocked(selImg.layerId)
-                if (imgEditable) {
-                    val hitHandle = ImageTransformEngine.hitTestHandle8(wx, wy, selImg.bounds, handleHitRadius)
-                    if (hitHandle != null) {
-                        gestureMode = GestureMode.NODE_RESIZE
-                        dragNodeId = selImg.id
-                        resizeHandle = hitHandle
-                        resizePreserveAspect = true
-                        resizeOrigRect = selImg.bounds
-                        dragUndoRecorded = false
-                        return
-                    }
-                    if (selImg.bounds.contains(wx, wy)) {
-                        gestureMode = GestureMode.NODE_DRAG
-                        dragNodeId = selImg.id
-                        lastDragWorldX = wx
-                        lastDragWorldY = wy
-                        dragUndoRecorded = false
-                        return
-                    }
-                }
-                // Stylus tapped outside the selected image -> smoothly deselect so stylus can resume normal writing!
-                if (isStylus && !selImg.bounds.expanded(handleHitRadius).contains(wx, wy)) {
-                    callbacks.onNodeSelected(null)
-                    selectedNodeId = null
-                }
-            }
-        }
-
-        // Priority 2.5: Active Lasso Selection Direct Drag (BOTH Stylus & Finger drag inside the blue selection box!)
+        // Priority 1.5: Active Lasso Selection Direct Drag (BOTH Stylus & Finger drag inside the blue selection box!)
         if (!selection.isEmpty && intent != TouchIntent.EYEDROPPER) {
-            val hitPad = (18f / viewport.scale).toFloat()
-            if (selection.bounds.expanded(hitPad).contains(wx, wy)) {
+            if (selection.bounds.expanded(lassoHitPad).contains(wx, wy)) {
                 gestureMode = GestureMode.LASSO_DRAG
-                lastDragWorldX = wx
-                lastDragWorldY = wy
+                lassoDragOriginWorldX = wx
+                lassoDragOriginWorldY = wy
+                lassoDragOffsetX = 0f
+                lassoDragOffsetY = 0f
                 dragUndoRecorded = false
                 return
             }
@@ -1269,6 +1236,58 @@ class InfiniteCanvasView(
                 // Stylus tapped outside selection while not on Lasso tool -> clear selection so pen writes seamlessly
                 callbacks.onLassoSelected(LassoSelection())
                 selection = LassoSelection()
+            }
+        }
+
+        // Priority 2: Selected Node Direct Control for ALL 3 Types (Image, TextBox, StickyNote)
+        // BOTH Stylus & Finger immediately control all 8 resize handles & drag to move, even while in TEXT/STICKY/PEN tool!
+        val currentSelId = selectedNodeId
+        if (currentSelId != null && intent != TouchIntent.EYEDROPPER) {
+            val selBounds = document.findNodeBounds(currentSelId)
+            if (selBounds != null) {
+                val selIsImage = document.images.any { it.id == currentSelId }
+                val nodeVisible = when {
+                    selIsImage -> document.images.firstOrNull { it.id == currentSelId }?.let { document.isLayerVisible(it.layerId) } == true
+                    else -> {
+                        val tb = document.textBoxes.firstOrNull { it.id == currentSelId }
+                        val sn = document.stickyNotes.firstOrNull { it.id == currentSelId }
+                        when {
+                            tb != null -> document.isLayerVisible(tb.layerId)
+                            sn != null -> document.isLayerVisible(sn.layerId)
+                            else -> false
+                        }
+                    }
+                }
+                if (nodeVisible) {
+                    val editable = !isNodeLocked(currentSelId)
+                    if (editable) {
+                        val hitHandle = ImageTransformEngine.hitTestHandle8(wx, wy, selBounds, handleHitRadius)
+                        if (hitHandle != null) {
+                            gestureMode = GestureMode.NODE_RESIZE
+                            dragNodeId = currentSelId
+                            resizeHandle = hitHandle
+                            resizePreserveAspect = selIsImage
+                            resizeOrigRect = selBounds
+                            dragUndoRecorded = false
+                            return
+                        }
+                        if (selBounds.contains(wx, wy)) {
+                            gestureMode = GestureMode.NODE_DRAG
+                            dragNodeId = currentSelId
+                            lastDragWorldX = wx
+                            lastDragWorldY = wy
+                            dragUndoRecorded = false
+                            return
+                        }
+                    }
+                    // Stylus tapped outside the selected node -> smoothly deselect so stylus can resume normal writing!
+                    if (isStylus && activeTool != EditorTool.TEXT && activeTool != EditorTool.STICKY &&
+                        !selBounds.expanded(handleHitRadius).contains(wx, wy)
+                    ) {
+                        callbacks.onNodeSelected(null)
+                        selectedNodeId = null
+                    }
+                }
             }
         }
 
@@ -1299,10 +1318,12 @@ class InfiniteCanvasView(
                 beginTapeDrawing(wx, wy)
             }
             TouchIntent.LASSO -> {
-                if (!selection.isEmpty && selection.bounds.expanded((18f / viewport.scale).toFloat()).contains(wx, wy)) {
+                if (!selection.isEmpty && selection.bounds.expanded(lassoHitPad).contains(wx, wy)) {
                     gestureMode = GestureMode.LASSO_DRAG
-                    lastDragWorldX = wx
-                    lastDragWorldY = wy
+                    lassoDragOriginWorldX = wx
+                    lassoDragOriginWorldY = wy
+                    lassoDragOffsetX = 0f
+                    lassoDragOffsetY = 0f
                     dragUndoRecorded = false
                 } else {
                     gestureMode = GestureMode.LASSO_DRAW
@@ -1315,6 +1336,7 @@ class InfiniteCanvasView(
                         lassoPreviewRect = null
                         lassoPolygon.add(Vec2(wx, wy))
                     }
+                    selection = LassoSelection()
                     callbacks.onLassoSelected(LassoSelection())
                 }
             }
@@ -1424,21 +1446,27 @@ class InfiniteCanvasView(
                     val hitAddPageFooter = document.mode == NoteMode.PAGED &&
                         PagedNotebookPolicy.pullFooterWorldRect(document, 0f).contains(wx, wy)
                     val hitTape = TapeEngine.hitTestTape(document.tapes.filter { document.isLayerVisible(it.layerId) }, wx, wy)
-                    val hitImage = document.images.asReversed().firstOrNull {
-                        document.isLayerVisible(it.layerId) && it.bounds.contains(wx, wy)
-                    }
-                    if (!selection.isEmpty && !selection.bounds.expanded((18f / viewport.scale).toFloat()).contains(wx, wy)) {
+                    val hitNodeId = hitTestNodeId(wx, wy, includeLocked = true)
+                    val lassoPad = (26f * resources.displayMetrics.density / viewport.scale.toFloat()).coerceIn(22f, 96f)
+                    if (!selection.isEmpty && !selection.bounds.expanded(lassoPad).contains(wx, wy)) {
                         callbacks.onLassoSelected(LassoSelection())
                         selection = LassoSelection()
                     } else if (hitAddPageFooter) {
                         callbacks.onPullToAddPage()
                     } else if (hitTape != null) {
                         callbacks.onToggleTapeReveal(hitTape.id)
-                    } else if (hitImage != null) {
-                        // Directly select any tapped image without needing to switch to Hand tool!
-                        callbacks.onNodeSelected(hitImage.id)
+                    } else if (hitNodeId != null) {
+                        // Directly select ANY tapped TextBox, StickyNote, or Image without needing to switch tools!
+                        val linkedFrameId = hitTestCardJumpChip(wx, wy)
+                        if (linkedFrameId != null) {
+                            callbacks.onJumpToLinkedFrame(linkedFrameId)
+                        } else {
+                            selectedNodeId = hitNodeId
+                            callbacks.onNodeSelected(hitNodeId)
+                        }
                     } else if (selectedNodeId != null) {
                         // Cleanly deselect active image/card when tapping outside so stylus can immediately write
+                        selectedNodeId = null
                         callbacks.onNodeSelected(null)
                     } else {
                         val linkedFrameId = hitTestCardJumpChip(wx, wy)
@@ -1488,17 +1516,39 @@ class InfiniteCanvasView(
             GestureMode.LASSO_DRAW -> {
                 val previewRect = lassoPreviewRect
                 if (!cancelled) {
-                    if (lassoRectStart != null && previewRect != null) {
-                        val sel = LassoEngine.selectByRect(document, previewRect)
-                        callbacks.onLassoSelected(sel)
-                    } else if (lassoPolygon.size >= 3) {
-                        val sel = LassoEngine.selectByPolygon(document, lassoPolygon)
-                        callbacks.onLassoSelected(sel)
+                    val sel = when {
+                        lassoRectStart != null && previewRect != null -> LassoEngine.selectByRect(document, previewRect)
+                        lassoPolygon.size >= 3 -> LassoEngine.selectByPolygon(document, lassoPolygon)
+                        else -> LassoSelection()
                     }
+                    selection = sel
+                    if (!sel.isEmpty) {
+                        selectedNodeId = null
+                    }
+                    callbacks.onLassoSelected(sel)
                 }
                 lassoPolygon.clear()
                 lassoRectStart = null
                 lassoPreviewRect = null
+            }
+
+            GestureMode.LASSO_DRAG -> {
+                val dx = lassoDragOffsetX
+                val dy = lassoDragOffsetY
+                lassoDragOffsetX = 0f
+                lassoDragOffsetY = 0f
+                if (!cancelled && !selection.isEmpty && hypot(dx.toDouble(), dy.toDouble()) > 0.5) {
+                    val oldBounds = selection.bounds
+                    callbacks.onRecordUndoCheckpoint()
+                    callbacks.onLassoTranslateLive(dx, dy)
+                    // Synchronously update local snapshot & spatial/tile cache for 0-flicker landing
+                    val movedDoc = LassoEngine.translateSelection(document, selection, dx, dy)
+                    val movedSel = LassoEngine.recomputeBounds(movedDoc, selection)
+                    document = movedDoc
+                    selection = movedSel
+                    val dirty = strokeIndex.syncIncremental(movedDoc.strokes)
+                    renderer.invalidateWorldRect(oldBounds.union(movedSel.bounds).union(dirty).expanded(32f))
+                }
             }
 
             GestureMode.FRAME_DRAW -> {
@@ -1789,12 +1839,10 @@ class InfiniteCanvasView(
                         if (d > maxWorldDist) maxWorldDist = d
                     }
                     if (maxWorldDist * viewport.scale.toFloat() <= 8f) {
-                        val hitUnlockedImage = document.images.asReversed().firstOrNull {
-                            document.isLayerVisible(it.layerId) && !it.locked && it.bounds.contains(firstPt.x, firstPt.y)
-                        }
-                        if (hitUnlockedImage != null) {
-                            selectedNodeId = hitUnlockedImage.id
-                            callbacks.onNodeSelected(hitUnlockedImage.id)
+                        val hitUnlockedNodeId = hitTestNodeId(firstPt.x, firstPt.y, includeLocked = false)
+                        if (hitUnlockedNodeId != null) {
+                            selectedNodeId = hitUnlockedNodeId
+                            callbacks.onNodeSelected(hitUnlockedNodeId)
                             activePoints.clear()
                             activeStrokePreview = null
                             shapeSnapped = false
@@ -2066,7 +2114,9 @@ class InfiniteCanvasView(
             pullAddPageProgress = pullAddPageProgress,
             croppingImageId = croppingImageId,
             cropWorldRect = cropWorldRect,
-            lassoPreviewRect = lassoPreviewRect
+            lassoPreviewRect = lassoPreviewRect,
+            lassoDragDx = lassoDragOffsetX,
+            lassoDragDy = lassoDragOffsetY
         )
         if (needsMoreTileFrames) {
             postInvalidateOnAnimation()

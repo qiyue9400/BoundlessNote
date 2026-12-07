@@ -57,6 +57,23 @@ class TiledCanvasRenderer(
         private const val MAX_TILES_PER_FRAME = 3
         private const val MAX_PATH_CACHE = 2400
         const val PAGED_GAP_WORLD = 10f
+
+        /**
+         * Geometry-sensitive cache key so translating, scaling, or rotating a stroke
+         * immediately invalidates cached Paths instead of drawing stale coordinates.
+         */
+        fun computeStrokeGeometryKey(stroke: Stroke): String {
+            val first = stroke.points.firstOrNull()
+            val last = stroke.points.lastOrNull()
+            val fx = first?.x?.toRawBits() ?: 0
+            val fy = first?.y?.toRawBits() ?: 0
+            val lx = last?.x?.toRawBits() ?: 0
+            val ly = last?.y?.toRawBits() ?: 0
+            return "${stroke.id}_${stroke.points.size}_${stroke.baseWidth.toRawBits()}_" +
+                "${stroke.bounds.minX.toRawBits()}_${stroke.bounds.minY.toRawBits()}_" +
+                "${stroke.bounds.maxX.toRawBits()}_${stroke.bounds.maxY.toRawBits()}_" +
+                "${fx}_${fy}_${lx}_${ly}"
+        }
     }
 
     private data class TileKey(
@@ -190,9 +207,12 @@ class TiledCanvasRenderer(
         pullAddPageProgress: Float = 0f,
         croppingImageId: String? = null,
         cropWorldRect: WorldRect? = null,
-        lassoPreviewRect: WorldRect? = null
+        lassoPreviewRect: WorldRect? = null,
+        lassoDragDx: Float = 0f,
+        lassoDragDy: Float = 0f
     ): Boolean {
         val visibleWorld = viewport.visibleWorldRect(viewWidth, viewHeight, marginPx = 64f)
+        val isDraggingLasso = !selection.isEmpty && (lassoDragDx != 0f || lassoDragDy != 0f)
 
         // 1. Background & Paper
         drawBackgroundAndPaper(canvas, viewWidth, viewHeight, doc, viewport, visibleWorld, pullAddPageProgress)
@@ -214,9 +234,11 @@ class TiledCanvasRenderer(
         val layerOrderMap = HashMap<String, Int>(orderedLayers.size)
         orderedLayers.forEachIndexed { idx, l -> layerOrderMap[l.id] = idx }
 
-        // Render images sorted by layer order
+        // Render images sorted by layer order (skip selected images while actively dragging lasso; drawn in translated overlay)
         val visibleImages = doc.images.filter {
-            doc.isLayerVisible(it.layerId) && it.bounds.intersects(visibleWorld)
+            doc.isLayerVisible(it.layerId) &&
+                it.bounds.intersects(visibleWorld) &&
+                !(isDraggingLasso && it.id in selection.imageIds)
         }.sortedBy { layerOrderMap[it.layerId] ?: 0 }
 
         for (img in visibleImages) {
@@ -235,9 +257,12 @@ class TiledCanvasRenderer(
             drawConnector(canvas, doc, conn, doc.paperBackground.isDark, smartDarkInversion)
         }
 
-        // Sticky Notes & Markdown TextBoxes
+        // Sticky Notes & Markdown TextBoxes (skip selected while actively dragging lasso)
         for (sticky in doc.stickyNotes) {
-            if (doc.isLayerVisible(sticky.layerId) && sticky.bounds.intersects(visibleWorld)) {
+            if (doc.isLayerVisible(sticky.layerId) &&
+                sticky.bounds.intersects(visibleWorld) &&
+                !(isDraggingLasso && sticky.id in selection.stickyNoteIds)
+            ) {
                 drawStickyNote(
                     canvas = canvas,
                     doc = doc,
@@ -250,7 +275,10 @@ class TiledCanvasRenderer(
             }
         }
         for (tb in doc.textBoxes) {
-            if (doc.isLayerVisible(tb.layerId) && tb.bounds.intersects(visibleWorld)) {
+            if (doc.isLayerVisible(tb.layerId) &&
+                tb.bounds.intersects(visibleWorld) &&
+                !(isDraggingLasso && tb.id in selection.textBoxIds)
+            ) {
                 drawTextBox(
                     canvas = canvas,
                     doc = doc,
@@ -267,19 +295,58 @@ class TiledCanvasRenderer(
 
         canvas.restore()
 
-        // 3. Committed Strokes: use direct animated draw while audio playback sync is active,
-        // otherwise use time-budgeted offscreen LRU Tile Cache!
-        val needsMoreFrames = if (playingAudioClipId != null) {
-            drawAudioSyncedStrokes(canvas, doc, viewport, strokeIndex, visibleWorld, smartDarkInversion, playingAudioClipId, playingAudioPosMs)
-            false
-        } else {
-            drawTiledStrokes(canvas, viewWidth, viewHeight, doc, viewport, strokeIndex, smartDarkInversion)
+        // 3. Committed Strokes:
+        // - During live lasso drag: draw unselected visible strokes directly (no ghost at old spot), then draw translated selection smoothly on top!
+        // - During audio playback sync: direct animated draw
+        // - Otherwise: time-budgeted offscreen LRU Tile Cache!
+        val needsMoreFrames = when {
+            isDraggingLasso -> {
+                canvas.save()
+                canvas.translate(viewport.tx.toFloat(), viewport.ty.toFloat())
+                canvas.scale(viewport.scale.toFloat(), viewport.scale.toFloat())
+                val staticStrokes = strokeIndex.query(visibleWorld).filter {
+                    doc.isLayerVisible(it.layerId) && it.id !in selection.strokeIds
+                }
+                drawLayeredStrokeList(canvas, doc, staticStrokes, doc.paperBackground.isDark, smartDarkInversion, viewport.scale.toFloat())
+                canvas.restore()
+                false
+            }
+            playingAudioClipId != null -> {
+                drawAudioSyncedStrokes(canvas, doc, viewport, strokeIndex, visibleWorld, smartDarkInversion, playingAudioClipId, playingAudioPosMs)
+                false
+            }
+            else -> {
+                drawTiledStrokes(canvas, viewWidth, viewHeight, doc, viewport, strokeIndex, smartDarkInversion)
+            }
         }
 
-        // 4. Foreground overlays in world space: tapes, active strokes, laser trails, lasso, ruler, zoom box, hover
+        // 4. Foreground overlays in world space: tapes, active strokes, live dragged lasso group, laser trails, lasso, ruler, zoom box, hover
         canvas.save()
         canvas.translate(viewport.tx.toFloat(), viewport.ty.toFloat())
         canvas.scale(viewport.scale.toFloat(), viewport.scale.toFloat())
+
+        if (isDraggingLasso) {
+            canvas.save()
+            canvas.translate(lassoDragDx, lassoDragDy)
+            val draggedImages = doc.images.filter { it.id in selection.imageIds && doc.isLayerVisible(it.layerId) }
+                .sortedBy { layerOrderMap[it.layerId] ?: 0 }
+            for (img in draggedImages) {
+                drawImageItem(canvas, img, doc.layerOpacity(img.layerId), isSelected = false, scale = viewport.scale.toFloat())
+            }
+            for (sticky in doc.stickyNotes) {
+                if (sticky.id in selection.stickyNoteIds && doc.isLayerVisible(sticky.layerId)) {
+                    drawStickyNote(canvas, doc, sticky, doc.layerOpacity(sticky.layerId), isSelected = false, isConnectorSource = false, scale = viewport.scale.toFloat())
+                }
+            }
+            for (tb in doc.textBoxes) {
+                if (tb.id in selection.textBoxIds && doc.isLayerVisible(tb.layerId)) {
+                    drawTextBox(canvas, doc, tb, doc.paperBackground.isDark, smartDarkInversion, doc.layerOpacity(tb.layerId), isSelected = false, isConnectorSource = false, scale = viewport.scale.toFloat())
+                }
+            }
+            val draggedStrokes = doc.strokes.filter { it.id in selection.strokeIds && doc.isLayerVisible(it.layerId) }
+            drawLayeredStrokeList(canvas, doc, draggedStrokes, doc.paperBackground.isDark, smartDarkInversion, viewport.scale.toFloat())
+            canvas.restore()
+        }
 
         // Study Occlusion Tapes (drawn above strokes & cards to cover answers/formulas!)
         for (tape in doc.tapes) {
@@ -306,7 +373,15 @@ class TiledCanvasRenderer(
         }
 
         if (!selection.isEmpty && !selection.bounds.isEmpty) {
-            drawSelectionBounds(canvas, selection.bounds, viewport.scale.toFloat())
+            val drawBounds = if (isDraggingLasso) {
+                WorldRect(
+                    selection.bounds.minX + lassoDragDx,
+                    selection.bounds.minY + lassoDragDy,
+                    selection.bounds.maxX + lassoDragDx,
+                    selection.bounds.maxY + lassoDragDy
+                )
+            } else selection.bounds
+            drawSelectionBounds(canvas, drawBounds, viewport.scale.toFloat())
         }
 
         // Interactive On-Canvas Rectangular Image Crop Overlay (dimmed outside + 3x3 grid + 8 handles)
@@ -1274,7 +1349,7 @@ class TiledCanvasRenderer(
     }
 
     private fun getOrBuildPolylinePath(stroke: Stroke, useCache: Boolean): Path {
-        val key = "${stroke.id}_${stroke.points.size}"
+        val key = computeStrokeGeometryKey(stroke)
         if (useCache) {
             polylinePathCache.get(key)?.let { return it }
         }
@@ -1296,7 +1371,7 @@ class TiledCanvasRenderer(
     }
 
     private fun getOrBuildRibbonPath(stroke: Stroke, useCache: Boolean): Path {
-        val key = "${stroke.id}_${stroke.points.size}_${stroke.baseWidth.toInt()}"
+        val key = computeStrokeGeometryKey(stroke)
         if (useCache) {
             ribbonPathCache.get(key)?.let { return it }
         }

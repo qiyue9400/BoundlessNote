@@ -1522,7 +1522,14 @@ fun TextBoxEditorDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDelete) { Text("删除", color = BoundlessColors.DangerRed) }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = onDelete) {
+                    Icon(Icons.Rounded.Delete, contentDescription = null, tint = BoundlessColors.DangerRed, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text("删除文本框", color = BoundlessColors.DangerRed, fontWeight = FontWeight.SemiBold)
+                }
+                TextButton(onClick = onDismiss) { Text("取消") }
+            }
         },
         confirmButton = {
             Button(onClick = { onSave(text, colorArgb, fontSize, linkedFrameId, locked) }) { Text("保存") }
@@ -1582,7 +1589,14 @@ fun StickyNoteEditorDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDelete) { Text("删除", color = BoundlessColors.DangerRed) }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = onDelete) {
+                    Icon(Icons.Rounded.Delete, contentDescription = null, tint = BoundlessColors.DangerRed, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text("删除便利贴", color = BoundlessColors.DangerRed, fontWeight = FontWeight.SemiBold)
+                }
+                TextButton(onClick = onDismiss) { Text("取消") }
+            }
         },
         confirmButton = {
             Button(onClick = { onSave(text, bgColor, linkedFrameId, locked) }) { Text("保存") }

@@ -1355,6 +1355,38 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         _uiState.update { it.copy(selectedNodeId = null) }
+        postMessage("已删除文本框")
+    }
+
+    fun adjustTextBoxFontSize(id: String, deltaSp: Float) {
+        mutateActiveDocument(recordUndo = true) { doc ->
+            doc.copy(
+                textBoxes = doc.textBoxes.map {
+                    if (it.id == id) it.copy(fontSize = (it.fontSize + deltaSp).coerceIn(12f, 44f)) else it
+                }
+            )
+        }
+    }
+
+    fun toggleCardLock(id: String) {
+        var nowLocked = false
+        mutateActiveDocument(recordUndo = true) { doc ->
+            doc.copy(
+                textBoxes = doc.textBoxes.map {
+                    if (it.id == id) {
+                        nowLocked = !it.locked
+                        it.copy(locked = nowLocked)
+                    } else it
+                },
+                stickyNotes = doc.stickyNotes.map {
+                    if (it.id == id) {
+                        nowLocked = !it.locked
+                        it.copy(locked = nowLocked)
+                    } else it
+                }
+            )
+        }
+        postMessage(if (nowLocked) "已锁定卡片位置" else "已解锁卡片，可拖动移动与缩放")
     }
 
     fun addStickyNote(worldX: Float, worldY: Float, bgColor: Int = PresetPalette.stickyColors.first()): String {
@@ -1398,6 +1430,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         _uiState.update { it.copy(selectedNodeId = null) }
+        postMessage("已删除便利贴")
     }
 
     fun selectNode(nodeId: String?) {
@@ -1647,7 +1680,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val newTabs = state.openTabs.toMutableList().apply {
                 this[state.activeTabIndex] = tab.copy(selection = selection)
             }
-            state.copy(openTabs = newTabs)
+            if (!selection.isEmpty) {
+                state.copy(
+                    openTabs = newTabs,
+                    selectedNodeId = null,
+                    croppingImageId = null,
+                    cropWorldRect = null
+                )
+            } else {
+                state.copy(openTabs = newTabs)
+            }
         }
     }
 

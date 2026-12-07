@@ -8,6 +8,7 @@ import com.boundlessnote.app.engine.InfiniteSpatialIndex
 import com.boundlessnote.app.engine.InputDeviceKind
 import com.boundlessnote.app.engine.InputRoutingPolicy
 import com.boundlessnote.app.engine.LassoEngine
+import com.boundlessnote.app.engine.LassoSelection
 import com.boundlessnote.app.engine.PagedNotebookPolicy
 import com.boundlessnote.app.engine.RulerEngine
 import com.boundlessnote.app.engine.ShapeRecognizer
@@ -1116,5 +1117,60 @@ class InfiniteCanvasEngineTest {
         )
         assertEquals(1080.0, doc.effectivePageWidth() * phoneVp.scale, 1.0)
         assertEquals(0.0, phoneVp.tx, 1.0)
+    }
+
+    @Test
+    fun strokeGeometryCacheKeyInvalidatesOnTranslateScaleAndRotate() {
+        val pts = listOf(StrokePoint(100f, 100f), StrokePoint(180f, 120f), StrokePoint(220f, 160f))
+        val stroke = Stroke(id = "s_move", points = pts, baseWidth = 4f, bounds = Stroke.computeBounds(pts, 6f))
+        val doc = NoteDocument(strokes = listOf(stroke))
+        val sel = LassoSelection(strokeIds = setOf("s_move"), bounds = stroke.bounds)
+
+        val keyOrig = TiledCanvasRenderer.computeStrokeGeometryKey(stroke)
+        assertEquals(keyOrig, TiledCanvasRenderer.computeStrokeGeometryKey(stroke.copy()))
+
+        val moved = LassoEngine.translateSelection(doc, sel, 120f, 80f).strokes.first()
+        val keyMoved = TiledCanvasRenderer.computeStrokeGeometryKey(moved)
+        assertTrue("Cache key must change when stroke translates", keyOrig != keyMoved)
+
+        val rotated = LassoEngine.transformSelection(doc, sel, 1f, 0.4f, stroke.bounds.centerX, stroke.bounds.centerY).strokes.first()
+        val keyRotated = TiledCanvasRenderer.computeStrokeGeometryKey(rotated)
+        assertTrue("Cache key must change when stroke rotates", keyOrig != keyRotated)
+
+        val scaled = LassoEngine.transformSelection(doc, sel, 1.25f, 0f, stroke.bounds.centerX, stroke.bounds.centerY).strokes.first()
+        val keyScaled = TiledCanvasRenderer.computeStrokeGeometryKey(scaled)
+        assertTrue("Cache key must change when stroke scales", keyOrig != keyScaled)
+    }
+
+    @Test
+    fun textBoxFree8HandleResizeSupportsCornersAndSideAxes() {
+        val tbRect = WorldRect(100f, 100f, 420f, 260f) // 320x160
+        // Corner free resize (non-proportional for TextBox)
+        val widened = ImageTransformEngine.resizeRectByHandle8(
+            orig = tbRect,
+            handle = Handle8.BR,
+            wx = 600f,
+            wy = 310f,
+            preserveAspectOnCorners = false,
+            minW = 100f,
+            minH = 56f
+        )
+        assertEquals(100f, widened.minX, 1e-3f)
+        assertEquals(100f, widened.minY, 1e-3f)
+        assertEquals(500f, widened.width, 1e-3f)
+        assertEquals(210f, widened.height, 1e-3f)
+
+        // Clamps cleanly at TextBox minimum bounds
+        val clamped = ImageTransformEngine.resizeRectByHandle8(
+            orig = tbRect,
+            handle = Handle8.TL,
+            wx = 500f,
+            wy = 500f,
+            preserveAspectOnCorners = false,
+            minW = 100f,
+            minH = 56f
+        )
+        assertEquals(100f, clamped.width, 1e-3f)
+        assertEquals(56f, clamped.height, 1e-3f)
     }
 }

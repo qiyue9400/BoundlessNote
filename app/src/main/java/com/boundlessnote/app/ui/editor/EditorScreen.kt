@@ -57,6 +57,7 @@ import androidx.compose.material.icons.rounded.DoNotTouch
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Draw
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Gesture
@@ -728,6 +729,62 @@ fun EditorScreen(
                     .onSizeChanged {
                         imgBarW = it.width
                         imgBarH = it.height
+                    }
+                    .widthIn(max = maxWidth - 20.dp)
+            )
+        }
+
+        // Floating Action Pill above Currently Selected TextBox or StickyNote (Edit / Font Size / Lock / Delete / Done)
+        val selectedTb = if (selectedImg == null) doc.textBoxes.firstOrNull { it.id == state.selectedNodeId } else null
+        val selectedSn = if (selectedImg == null && selectedTb == null) doc.stickyNotes.firstOrNull { it.id == state.selectedNodeId } else null
+        val cardBounds = selectedTb?.bounds ?: selectedSn?.bounds
+        if (cardBounds != null) {
+            val vp = doc.viewport
+            val screenCenterX = (cardBounds.centerX * vp.scale + vp.tx).toFloat()
+            val screenTopY = (cardBounds.minY * vp.scale + vp.ty).toFloat()
+            val screenBottomY = (cardBounds.maxY * vp.scale + vp.ty).toFloat()
+
+            var cardBarW by remember { mutableIntStateOf(0) }
+            var cardBarH by remember { mutableIntStateOf(0) }
+            val barGapPx = with(density) { 12.dp.toPx() }
+            val safeTopPx = statusBarPx + with(density) { (if (state.isFocusMode) 12.dp else 64.dp).toPx() }
+            val safeBottomPx = containerHPx - with(density) { (18.dp + phoneBottomDockOffset).toPx() }
+            val maxBarX = (containerWPx - cardBarW - marginPx).coerceAtLeast(marginPx)
+            val barX = (screenCenterX - cardBarW * 0.5f).coerceIn(marginPx, maxBarX)
+            val preferredAboveY = screenTopY - cardBarH - barGapPx
+            val preferredBelowY = screenBottomY + barGapPx
+            val barY = when {
+                preferredAboveY >= safeTopPx -> preferredAboveY.coerceAtMost((safeBottomPx - cardBarH).coerceAtLeast(safeTopPx))
+                preferredBelowY + cardBarH <= safeBottomPx -> preferredBelowY
+                else -> safeTopPx
+            }
+
+            SelectedCardActionPill(
+                isTextBox = selectedTb != null,
+                fontSizeSp = selectedTb?.fontSize?.roundToInt(),
+                locked = selectedTb?.locked ?: selectedSn?.locked ?: false,
+                darkSurface = isDark,
+                onEdit = {
+                    if (selectedTb != null) editingTextBoxId = selectedTb.id
+                    else if (selectedSn != null) editingStickyId = selectedSn.id
+                },
+                onDecreaseFont = { selectedTb?.let { viewModel.adjustTextBoxFontSize(it.id, -3f) } },
+                onIncreaseFont = { selectedTb?.let { viewModel.adjustTextBoxFontSize(it.id, +3f) } },
+                onToggleLock = {
+                    val id = selectedTb?.id ?: selectedSn?.id ?: return@SelectedCardActionPill
+                    viewModel.toggleCardLock(id)
+                },
+                onDelete = {
+                    if (selectedTb != null) viewModel.deleteTextBox(selectedTb.id)
+                    else if (selectedSn != null) viewModel.deleteStickyNote(selectedSn.id)
+                },
+                onDone = { viewModel.selectNode(null) },
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset { IntOffset(barX.roundToInt(), barY.roundToInt()) }
+                    .onSizeChanged {
+                        cardBarW = it.width
+                        cardBarH = it.height
                     }
                     .widthIn(max = maxWidth - 20.dp)
             )
@@ -2400,6 +2457,123 @@ private fun ToolDivider(vertical: Boolean, isDark: Boolean, scaleFactor: Float) 
     val c = if (isDark) Color(0x2EFFFFFF) else Color(0x1E0F172A)
     if (vertical) Box(modifier = Modifier.width((24f * scaleFactor).dp).height(1.dp).background(c))
     else Box(modifier = Modifier.width(1.dp).height((24f * scaleFactor).dp).background(c))
+}
+
+@Composable
+private fun SelectedCardActionPill(
+    isTextBox: Boolean,
+    fontSizeSp: Int?,
+    locked: Boolean,
+    darkSurface: Boolean,
+    onEdit: () -> Unit,
+    onDecreaseFont: () -> Unit,
+    onIncreaseFont: () -> Unit,
+    onToggleLock: () -> Unit,
+    onDelete: () -> Unit,
+    onDone: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val fg = if (darkSurface) Color(0xFFF2F4F8) else BoundlessColors.InkPrimary
+    val dividerColor = if (darkSurface) Color(0x2EFFFFFF) else Color(0x1E0F172A)
+
+    GlassPillSurface(
+        darkSurface = darkSurface,
+        shape = RoundedCornerShape(22.dp),
+        shadowElevation = 12.dp,
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(BoundlessColors.StarSeaBlue.copy(alpha = if (darkSurface) 0.30f else 0.14f))
+                    .border(1.dp, BoundlessColors.StarSeaBlue.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                    .liquidBounceClickable(onClick = onEdit)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(Icons.Rounded.Edit, contentDescription = "编辑内容", tint = BoundlessColors.StarSeaBlue, modifier = Modifier.size(15.dp))
+                Text(
+                    text = if (isTextBox) "编辑文本" else "编辑便签",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = BoundlessColors.StarSeaBlue
+                )
+            }
+
+            if (isTextBox && fontSizeSp != null) {
+                Box(modifier = Modifier.width(1.dp).height(20.dp).background(dividerColor))
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (darkSurface) Color(0x1EFFFFFF) else Color(0x88FFFFFF))
+                        .liquidBounceClickable(onClick = onDecreaseFont)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("A-", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = fg)
+                }
+                Text("${fontSizeSp}", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = fg, modifier = Modifier.padding(horizontal = 2.dp))
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (darkSurface) Color(0x1EFFFFFF) else Color(0x88FFFFFF))
+                        .liquidBounceClickable(onClick = onIncreaseFont)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("A+", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = fg)
+                }
+            }
+
+            Box(modifier = Modifier.width(1.dp).height(20.dp).background(dividerColor))
+
+            IconButton(onClick = onToggleLock, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    if (locked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                    contentDescription = if (locked) "解锁卡片" else "锁定位置",
+                    tint = if (locked) BoundlessColors.StarSeaBlue else fg,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(BoundlessColors.DangerRed.copy(alpha = if (darkSurface) 0.24f else 0.12f))
+                    .border(1.dp, BoundlessColors.DangerRed.copy(alpha = 0.36f), RoundedCornerShape(14.dp))
+                    .liquidBounceClickable(onClick = onDelete)
+                    .padding(horizontal = 9.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = BoundlessColors.DangerRed, modifier = Modifier.size(15.dp))
+                Text("删除", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = BoundlessColors.DangerRed)
+            }
+
+            Box(modifier = Modifier.width(1.dp).height(20.dp).background(dividerColor))
+
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (darkSurface) Color(0x22FFFFFF) else Color(0x99FFFFFF))
+                    .liquidBounceClickable(onClick = onDone)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Icon(Icons.Rounded.Check, contentDescription = "完成", tint = fg, modifier = Modifier.size(15.dp))
+                Text("完成", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = fg)
+            }
+        }
+    }
 }
 
 @Composable

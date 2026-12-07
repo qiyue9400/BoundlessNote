@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -69,6 +70,7 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PanTool
@@ -90,6 +92,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -147,6 +150,12 @@ import java.io.File
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+private enum class EditorLayoutTier {
+    PHONE,
+    SPLIT_HALF,
+    TABLET_WIDE
+}
 
 @Composable
 fun EditorScreen(
@@ -275,7 +284,16 @@ fun EditorScreen(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val density = LocalDensity.current
-        val isCompactWidth = maxWidth < 680.dp
+        val layoutTier = when {
+            maxWidth < 500.dp -> EditorLayoutTier.PHONE
+            maxWidth < 840.dp -> EditorLayoutTier.SPLIT_HALF
+            else -> EditorLayoutTier.TABLET_WIDE
+        }
+        val isPhoneLayout = layoutTier == EditorLayoutTier.PHONE
+        val isCompactWidth = layoutTier != EditorLayoutTier.TABLET_WIDE
+        val phoneBottomDockOffset = if (isPhoneLayout) {
+            if (state.phoneToolbarCollapsed) 58.dp else 74.dp
+        } else 0.dp
         val containerWPx = with(density) { maxWidth.toPx() }
         val containerHPx = with(density) { maxHeight.toPx() }
         val statusBarPx = WindowInsets.statusBars.getTop(density).toFloat()
@@ -371,12 +389,12 @@ fun EditorScreen(
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .padding(horizontal = if (isPhoneLayout) 8.dp else 12.dp, vertical = if (isPhoneLayout) 6.dp else 8.dp)
         ) {
             TopEditorBar(
                 state = state,
                 isDark = isDark,
-                isCompact = isCompactWidth,
+                layoutTier = layoutTier,
                 showZoomMenu = showZoomMenu,
                 onToggleZoomMenu = { showZoomMenu = !showZoomMenu },
                 onBack = { viewModel.returnToBookshelf() },
@@ -440,205 +458,230 @@ fun EditorScreen(
             liveOffsetY.coerceIn(minYAllowed, maxYAllowed)
         }
 
-        // Magnetic Left / Right Edge Dock Indicator while dragging toolbar near edge
-        if (toolbarSnapSide == "LEFT" || toolbarSnapSide == "RIGHT") {
-            val alignEnd = toolbarSnapSide == "RIGHT"
-            Box(
-                modifier = Modifier
-                    .align(if (alignEnd) Alignment.CenterEnd else Alignment.CenterStart)
-                    .padding(horizontal = 6.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (alignEnd) {
-                        GlassPillSurface(darkSurface = isDark, shape = RoundedCornerShape(14.dp)) {
-                            Text(
-                                text = "松手贴合右侧",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = BoundlessColors.StarSeaBlue,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .width(6.dp)
-                            .height(148.dp)
-                            .clip(CircleShape)
-                            .background(BoundlessColors.StarSeaBlue.copy(alpha = 0.85f))
-                            .border(1.dp, Color.White.copy(alpha = 0.75f), CircleShape)
-                    )
-                    if (!alignEnd) {
-                        GlassPillSurface(darkSurface = isDark, shape = RoundedCornerShape(14.dp)) {
-                            Text(
-                                text = "松手贴合左侧",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = BoundlessColors.StarSeaBlue,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
-                }
+        val handleSelectPenSlot: (Int) -> Unit = { idx ->
+            val alreadyActive = state.activeTool == EditorTool.PEN && state.preferences.activePenSlotIndex == idx
+            if (alreadyActive) {
+                showPenPopover = !showPenPopover
+                showEraserPopover = false
+                showTapePopover = false
+                showToolbarScalePopover = false
+                showRecentPhotosPopover = false
+            } else {
+                viewModel.selectPenSlot(idx)
+                showPenPopover = false
+                showEraserPopover = false
+                showTapePopover = false
+                showRecentPhotosPopover = false
             }
         }
-
-        FloatingToolPill(
-            state = state,
-            isDark = isDark,
-            vertical = isToolbarVertical,
-            scaleFactor = liveToolbarScale,
-            isResizing = isResizingToolbar,
-            quickPhotosActive = showRecentPhotosPopover,
-            isCompact = isCompactWidth,
-            onSelectPenSlot = { idx ->
-                val alreadyActive = state.activeTool == EditorTool.PEN && state.preferences.activePenSlotIndex == idx
-                if (alreadyActive) {
-                    showPenPopover = !showPenPopover
-                    showEraserPopover = false
+        val handleSelectTool: (EditorTool) -> Unit = { tool ->
+            when {
+                tool == EditorTool.ERASER && state.activeTool == EditorTool.ERASER -> {
+                    showEraserPopover = !showEraserPopover
+                    showPenPopover = false
                     showTapePopover = false
                     showToolbarScalePopover = false
                     showRecentPhotosPopover = false
-                } else {
-                    viewModel.selectPenSlot(idx)
+                }
+                tool == EditorTool.TAPE && state.activeTool == EditorTool.TAPE -> {
+                    showTapePopover = !showTapePopover
+                    showPenPopover = false
+                    showEraserPopover = false
+                    showToolbarScalePopover = false
+                    showRecentPhotosPopover = false
+                }
+                tool == EditorTool.CONNECTOR && state.activeTool == EditorTool.CONNECTOR -> {
+                    val styles = ConnectorStyle.entries
+                    val next = styles[(styles.indexOf(state.connectorStyle) + 1) % styles.size]
+                    viewModel.setConnectorStyle(next)
+                }
+                else -> {
+                    viewModel.selectTool(tool)
                     showPenPopover = false
                     showEraserPopover = false
                     showTapePopover = false
                     showRecentPhotosPopover = false
                 }
-            },
-            onSelectTool = { tool ->
-                when {
-                    tool == EditorTool.ERASER && state.activeTool == EditorTool.ERASER -> {
-                        showEraserPopover = !showEraserPopover
-                        showPenPopover = false
-                        showTapePopover = false
-                        showToolbarScalePopover = false
-                        showRecentPhotosPopover = false
-                    }
-                    tool == EditorTool.TAPE && state.activeTool == EditorTool.TAPE -> {
-                        showTapePopover = !showTapePopover
-                        showPenPopover = false
-                        showEraserPopover = false
-                        showToolbarScalePopover = false
-                        showRecentPhotosPopover = false
-                    }
-                    tool == EditorTool.CONNECTOR && state.activeTool == EditorTool.CONNECTOR -> {
-                        val styles = ConnectorStyle.entries
-                        val next = styles[(styles.indexOf(state.connectorStyle) + 1) % styles.size]
-                        viewModel.setConnectorStyle(next)
-                    }
-                    else -> {
-                        viewModel.selectTool(tool)
-                        showPenPopover = false
-                        showEraserPopover = false
-                        showTapePopover = false
-                        showRecentPhotosPopover = false
-                    }
-                }
-            },
-            onOpenQuickPhotos = {
-                pendingInsertWorld = canvasViewRef?.getCurrentCenterWorld() ?: Vec2(320f, 240f)
-                showRecentPhotosPopover = !showRecentPhotosPopover
-                showPenPopover = false
-                showEraserPopover = false
-                showTapePopover = false
-                showToolbarScalePopover = false
-            },
-            onOpenInsert = {
-                pendingInsertWorld = canvasViewRef?.getCurrentCenterWorld() ?: Vec2(320f, 240f)
-                showRecentPhotosPopover = false
-                showInsertDialog = true
-            },
-            onToggleFingerWrite = { viewModel.toggleFingerWriting() },
-            onDragBy = { dx, dy ->
-                val curX = if (liveOffsetX < 0f) clampedToolbarX else liveOffsetX
-                val curY = if (liveOffsetY < 0f) clampedToolbarY else liveOffsetY
-                val nextX = (curX + dx).coerceIn(marginPx, maxXAllowed)
-                val nextY = (curY + dy).coerceIn(minYAllowed, maxYAllowed)
-                liveOffsetX = nextX
-                liveOffsetY = nextY
+            }
+        }
+        val handleOpenQuickPhotos: () -> Unit = {
+            pendingInsertWorld = canvasViewRef?.getCurrentCenterWorld() ?: Vec2(320f, 240f)
+            showRecentPhotosPopover = !showRecentPhotosPopover
+            showPenPopover = false
+            showEraserPopover = false
+            showTapePopover = false
+            showToolbarScalePopover = false
+        }
+        val handleOpenInsert: () -> Unit = {
+            pendingInsertWorld = canvasViewRef?.getCurrentCenterWorld() ?: Vec2(320f, 240f)
+            showRecentPhotosPopover = false
+            showInsertDialog = true
+        }
 
-                val freeSpanX = (maxXAllowed - marginPx).coerceAtLeast(1f)
-                val effectiveSnapPx = min(snapZoneBasePx, max(20f, freeSpanX * 0.28f))
-                val distLeft = nextX - marginPx
-                val distRight = maxXAllowed - nextX
-                toolbarSnapSide = when {
-                    distLeft <= effectiveSnapPx && distLeft <= distRight -> "LEFT"
-                    distRight <= effectiveSnapPx && distRight < distLeft -> "RIGHT"
-                    else -> null
-                }
-            },
-            onDragEnd = {
-                val spanX = (maxXAllowed - marginPx).coerceAtLeast(1f)
-                val spanY = (maxYAllowed - minYAllowed).coerceAtLeast(1f)
-                val rx = ((liveOffsetX - marginPx) / spanX).coerceIn(0f, 1f)
-                val ry = ((liveOffsetY - minYAllowed) / spanY).coerceIn(0f, 1f)
-                when (toolbarSnapSide) {
-                    "LEFT" -> {
-                        val targetRy = if (isToolbarVertical) ry else 0.5f
-                        liveOffsetX = marginPx
-                        viewModel.updateToolbarTransform(
-                            offsetXRatio = 0f,
-                            offsetYRatio = targetRy,
-                            vertical = true
+        if (isPhoneLayout) {
+            PhoneBottomToolDock(
+                state = state,
+                isDark = isDark,
+                collapsed = state.phoneToolbarCollapsed,
+                quickPhotosActive = showRecentPhotosPopover,
+                onSelectPenSlot = handleSelectPenSlot,
+                onSelectTool = handleSelectTool,
+                onOpenQuickPhotos = handleOpenQuickPhotos,
+                onOpenInsert = handleOpenInsert,
+                onToggleFingerWrite = { viewModel.toggleFingerWriting() },
+                onToggleCollapsed = { viewModel.togglePhoneToolbarCollapsed() },
+                modifier = Modifier
+                    .align(if (state.phoneToolbarCollapsed) Alignment.BottomStart else Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                    .widthIn(max = maxWidth - 20.dp)
+            )
+        } else {
+            // Magnetic Left / Right Edge Dock Indicator while dragging toolbar near edge
+            if (toolbarSnapSide == "LEFT" || toolbarSnapSide == "RIGHT") {
+                val alignEnd = toolbarSnapSide == "RIGHT"
+                Box(
+                    modifier = Modifier
+                        .align(if (alignEnd) Alignment.CenterEnd else Alignment.CenterStart)
+                        .padding(horizontal = 6.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (alignEnd) {
+                            GlassPillSurface(darkSurface = isDark, shape = RoundedCornerShape(14.dp)) {
+                                Text(
+                                    text = "松手贴合右侧",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = BoundlessColors.StarSeaBlue,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(6.dp)
+                                .height(148.dp)
+                                .clip(CircleShape)
+                                .background(BoundlessColors.StarSeaBlue.copy(alpha = 0.85f))
+                                .border(1.dp, Color.White.copy(alpha = 0.75f), CircleShape)
                         )
-                    }
-                    "RIGHT" -> {
-                        val targetRy = if (isToolbarVertical) ry else 0.5f
-                        liveOffsetX = maxXAllowed
-                        viewModel.updateToolbarTransform(
-                            offsetXRatio = 1f,
-                            offsetYRatio = targetRy,
-                            vertical = true
-                        )
-                    }
-                    else -> {
-                        val detachThreshold = snapZoneBasePx * 1.25f
-                        val pulledAwayFromSides = isToolbarVertical &&
-                            (liveOffsetX - marginPx) > detachThreshold &&
-                            (maxXAllowed - liveOffsetX) > detachThreshold
-                        if (pulledAwayFromSides) {
-                            viewModel.updateToolbarTransform(
-                                offsetXRatio = rx,
-                                offsetYRatio = ry,
-                                vertical = false
-                            )
-                        } else {
-                            viewModel.updateToolbarTransform(offsetXRatio = rx, offsetYRatio = ry)
+                        if (!alignEnd) {
+                            GlassPillSurface(darkSurface = isDark, shape = RoundedCornerShape(14.dp)) {
+                                Text(
+                                    text = "松手贴合左侧",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = BoundlessColors.StarSeaBlue,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
                         }
                     }
                 }
-                toolbarSnapSide = null
-            },
-            onScaleLive = { newScale ->
-                isResizingToolbar = true
-                liveToolbarScale = newScale.coerceIn(0.72f, 1.35f)
-            },
-            onScaleEnd = {
-                isResizingToolbar = false
-                viewModel.updateToolbarTransform(scale = liveToolbarScale)
-            },
-            onToggleScalePopover = {
-                showToolbarScalePopover = !showToolbarScalePopover
-                showRecentPhotosPopover = false
-                showPenPopover = false
-                showEraserPopover = false
-                showTapePopover = false
-            },
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .offset { IntOffset(clampedToolbarX.roundToInt(), clampedToolbarY.roundToInt()) }
-                .onSizeChanged {
-                    toolbarW = it.width
-                    toolbarH = it.height
-                }
-                .widthIn(max = maxWidth - 16.dp)
-                .heightIn(max = (maxHeight - 84.dp).coerceAtLeast(240.dp))
-        )
+            }
+
+            FloatingToolPill(
+                state = state,
+                isDark = isDark,
+                vertical = isToolbarVertical,
+                scaleFactor = liveToolbarScale,
+                isResizing = isResizingToolbar,
+                quickPhotosActive = showRecentPhotosPopover,
+                isCompact = isCompactWidth,
+                onSelectPenSlot = handleSelectPenSlot,
+                onSelectTool = handleSelectTool,
+                onOpenQuickPhotos = handleOpenQuickPhotos,
+                onOpenInsert = handleOpenInsert,
+                onToggleFingerWrite = { viewModel.toggleFingerWriting() },
+                onDragBy = { dx, dy ->
+                    val curX = if (liveOffsetX < 0f) clampedToolbarX else liveOffsetX
+                    val curY = if (liveOffsetY < 0f) clampedToolbarY else liveOffsetY
+                    val nextX = (curX + dx).coerceIn(marginPx, maxXAllowed)
+                    val nextY = (curY + dy).coerceIn(minYAllowed, maxYAllowed)
+                    liveOffsetX = nextX
+                    liveOffsetY = nextY
+
+                    val freeSpanX = (maxXAllowed - marginPx).coerceAtLeast(1f)
+                    val effectiveSnapPx = min(snapZoneBasePx, max(20f, freeSpanX * 0.28f))
+                    val distLeft = nextX - marginPx
+                    val distRight = maxXAllowed - nextX
+                    toolbarSnapSide = when {
+                        distLeft <= effectiveSnapPx && distLeft <= distRight -> "LEFT"
+                        distRight <= effectiveSnapPx && distRight < distLeft -> "RIGHT"
+                        else -> null
+                    }
+                },
+                onDragEnd = {
+                    val spanX = (maxXAllowed - marginPx).coerceAtLeast(1f)
+                    val spanY = (maxYAllowed - minYAllowed).coerceAtLeast(1f)
+                    val rx = ((liveOffsetX - marginPx) / spanX).coerceIn(0f, 1f)
+                    val ry = ((liveOffsetY - minYAllowed) / spanY).coerceIn(0f, 1f)
+                    when (toolbarSnapSide) {
+                        "LEFT" -> {
+                            val targetRy = if (isToolbarVertical) ry else 0.5f
+                            liveOffsetX = marginPx
+                            viewModel.updateToolbarTransform(
+                                offsetXRatio = 0f,
+                                offsetYRatio = targetRy,
+                                vertical = true
+                            )
+                        }
+                        "RIGHT" -> {
+                            val targetRy = if (isToolbarVertical) ry else 0.5f
+                            liveOffsetX = maxXAllowed
+                            viewModel.updateToolbarTransform(
+                                offsetXRatio = 1f,
+                                offsetYRatio = targetRy,
+                                vertical = true
+                            )
+                        }
+                        else -> {
+                            val detachThreshold = snapZoneBasePx * 1.25f
+                            val pulledAwayFromSides = isToolbarVertical &&
+                                (liveOffsetX - marginPx) > detachThreshold &&
+                                (maxXAllowed - liveOffsetX) > detachThreshold
+                            if (pulledAwayFromSides) {
+                                viewModel.updateToolbarTransform(
+                                    offsetXRatio = rx,
+                                    offsetYRatio = ry,
+                                    vertical = false
+                                )
+                            } else {
+                                viewModel.updateToolbarTransform(offsetXRatio = rx, offsetYRatio = ry)
+                            }
+                        }
+                    }
+                    toolbarSnapSide = null
+                },
+                onScaleLive = { newScale ->
+                    isResizingToolbar = true
+                    liveToolbarScale = newScale.coerceIn(0.72f, 1.35f)
+                },
+                onScaleEnd = {
+                    isResizingToolbar = false
+                    viewModel.updateToolbarTransform(scale = liveToolbarScale)
+                },
+                onToggleScalePopover = {
+                    showToolbarScalePopover = !showToolbarScalePopover
+                    showRecentPhotosPopover = false
+                    showPenPopover = false
+                    showEraserPopover = false
+                    showTapePopover = false
+                },
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset { IntOffset(clampedToolbarX.roundToInt(), clampedToolbarY.roundToInt()) }
+                    .onSizeChanged {
+                        toolbarW = it.width
+                        toolbarH = it.height
+                    }
+                    .widthIn(max = maxWidth - 16.dp)
+                    .heightIn(max = (maxHeight - 84.dp).coerceAtLeast(240.dp))
+            )
+        }
 
         // Floating Action Pill above Currently Selected Image (Crop / Rotate / Lock / Props / Delete / Done)
         val selectedImg = doc.images.firstOrNull { it.id == state.selectedNodeId }
@@ -691,6 +734,11 @@ fun EditorScreen(
         }
 
         // Lasso Mode Quick Switch & One-Tap Select-All-To-Move Bar
+        val topBannerOffset = when {
+            state.isFocusMode -> if (isPhoneLayout) 14.dp else 72.dp
+            isPhoneLayout -> 64.dp
+            else -> 128.dp
+        }
         if (state.activeTool == EditorTool.LASSO) {
             LassoModeBar(
                 lassoMode = state.preferences.lassoMode,
@@ -708,8 +756,8 @@ fun EditorScreen(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
-                    .padding(top = if (state.isFocusMode) 72.dp else 128.dp)
-                    .widthIn(max = maxWidth - 20.dp)
+                    .padding(top = topBannerOffset)
+                    .widthIn(max = maxWidth - 16.dp)
             )
         }
 
@@ -721,7 +769,7 @@ fun EditorScreen(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
-                    .padding(top = 128.dp)
+                    .padding(top = topBannerOffset)
             ) {
                 Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Colorize, contentDescription = null, tint = BoundlessColors.StarSeaBlue, modifier = Modifier.size(16.dp))
@@ -743,7 +791,7 @@ fun EditorScreen(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
-                    .padding(top = 126.dp, end = 16.dp)
+                    .padding(top = topBannerOffset, end = 12.dp)
             )
         }
 
@@ -769,12 +817,13 @@ fun EditorScreen(
                 onDone = { viewModel.clearLassoSelection() },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = if (state.zoomWindowOpen) 264.dp else 24.dp)
-                    .widthIn(max = maxWidth - 20.dp)
+                    .navigationBarsPadding()
+                    .padding(bottom = (if (state.zoomWindowOpen) 264.dp else 20.dp) + phoneBottomDockOffset)
+                    .widthIn(max = maxWidth - 16.dp)
             )
         }
 
-        // Collapsible Minimap (automatically lifted above Zoom Window if open)
+        // Collapsible Minimap (automatically lifted above Zoom Window & Phone Bottom Dock)
         if (doc.mode == NoteMode.INFINITE && !state.isFocusMode) {
             MinimapOverlay(
                 document = doc,
@@ -789,7 +838,8 @@ fun EditorScreen(
                 onFitAll = { viewModel.issueViewportCommand(ViewportCommand.FitContent) },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = if (state.zoomWindowOpen) 262.dp else 18.dp)
+                    .navigationBarsPadding()
+                    .padding(end = 12.dp, bottom = (if (state.zoomWindowOpen) 262.dp else 16.dp) + phoneBottomDockOffset)
             )
         }
 
@@ -805,7 +855,8 @@ fun EditorScreen(
                 shadowElevation = 8.dp,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = 18.dp)
+                    .navigationBarsPadding()
+                    .padding(end = 12.dp, bottom = 14.dp + phoneBottomDockOffset)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
@@ -905,7 +956,10 @@ fun EditorScreen(
                 onCycleZoomScale = { viewModel.cycleZoomWindowScale() },
                 onToggleAutoAdvance = { viewModel.toggleZoomAutoAdvance() },
                 onClose = { viewModel.toggleZoomWindow() },
-                modifier = Modifier.align(Alignment.BottomCenter)
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = phoneBottomDockOffset)
             )
         }
 
@@ -935,6 +989,20 @@ fun EditorScreen(
         }
 
         val popoverTop = if (state.isFocusMode) 76.dp else 130.dp
+        val popoverAnchorModifier = if (isPhoneLayout) {
+            Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 10.dp, vertical = 10.dp)
+                .padding(bottom = phoneBottomDockOffset)
+        } else {
+            Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(horizontal = 10.dp)
+                .padding(top = popoverTop)
+        }
+
         if (showToolbarScalePopover) {
             ToolbarScalePopover(
                 scale = liveToolbarScale,
@@ -955,10 +1023,7 @@ fun EditorScreen(
                     showToolbarScalePopover = false
                 },
                 onDismiss = { showToolbarScalePopover = false },
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = popoverTop)
+                modifier = popoverAnchorModifier
             )
         }
 
@@ -977,10 +1042,7 @@ fun EditorScreen(
                 onRefresh = { viewModel.refreshRecentPhotos(limit = 8) },
                 onOpenSystemPicker = { onPickImage(target.x, target.y) },
                 onDismiss = { showRecentPhotosPopover = false },
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = popoverTop)
+                modifier = popoverAnchorModifier
             )
         }
 
@@ -994,10 +1056,7 @@ fun EditorScreen(
                 onToggleAutoStraightenHighlighter = { viewModel.toggleAutoStraightenHighlighter() },
                 onPickEyedropper = { viewModel.selectTool(EditorTool.EYEDROPPER) },
                 onDismiss = { showPenPopover = false },
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = popoverTop)
+                modifier = popoverAnchorModifier
             )
         }
         if (showEraserPopover) {
@@ -1008,10 +1067,7 @@ fun EditorScreen(
                 onModeChange = { viewModel.setEraserMode(it) },
                 onRadiusChange = { viewModel.setEraserRadius(it) },
                 onDismiss = { showEraserPopover = false },
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = popoverTop)
+                modifier = popoverAnchorModifier
             )
         }
         if (showTapePopover) {
@@ -1024,10 +1080,7 @@ fun EditorScreen(
                 onRevealAll = { viewModel.setAllTapesRevealed(true) },
                 onCoverAll = { viewModel.setAllTapesRevealed(false) },
                 onDismiss = { showTapePopover = false },
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = popoverTop)
+                modifier = popoverAnchorModifier
             )
         }
     }
@@ -1307,7 +1360,7 @@ private fun AudioLiveBar(
 private fun TopEditorBar(
     state: AppUiState,
     isDark: Boolean,
-    isCompact: Boolean,
+    layoutTier: EditorLayoutTier,
     showZoomMenu: Boolean,
     onToggleZoomMenu: () -> Unit,
     onBack: () -> Unit,
@@ -1336,248 +1389,495 @@ private fun TopEditorBar(
     val activeTab = state.activeTab ?: return
     val fg = if (isDark) Color(0xFFEAECEF) else BoundlessColors.InkPrimary
     val subFg = if (isDark) Color(0xFF9CA3AF) else BoundlessColors.InkSecondary
+    val isCanvasLocked = state.preferences.zoomLocked
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var showTabSwitcherMenu by remember { mutableStateOf(false) }
 
     GlassPillSurface(
         darkSurface = isDark,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(if (layoutTier == EditorLayoutTier.PHONE) 20.dp else 24.dp),
         shadowElevation = 12.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回书架", tint = fg)
-            }
-
-            // Multi-document tab strip (iOS 26 Liquid Glass floating inner capsule for active tab)
+        if (layoutTier == EditorLayoutTier.TABLET_WIDE) {
             Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                state.openTabs.forEachIndexed { idx, tab ->
-                    val selected = idx == state.activeTabIndex
-                    val tabBg = when {
-                        selected && isDark -> Color(0x36FFFFFF)
-                        selected && !isDark -> Color(0xCCFFFFFF)
-                        else -> Color.Transparent
+                IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回书架", tint = fg)
+                }
+
+                // Multi-document tab strip
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    state.openTabs.forEachIndexed { idx, tab ->
+                        val selected = idx == state.activeTabIndex
+                        val tabBg = when {
+                            selected && isDark -> Color(0x36FFFFFF)
+                            selected && !isDark -> Color(0xCCFFFFFF)
+                            else -> Color.Transparent
+                        }
+                        val tabBorder = when {
+                            selected && isDark -> Color(0x4AFFFFFF)
+                            selected && !isDark -> Color(0xEEFFFFFF)
+                            else -> Color.Transparent
+                        }
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(tabBg)
+                                .border(1.dp, tabBorder, RoundedCornerShape(16.dp))
+                                .liquidBounceClickable(pressedScale = 0.96f) { onSwitchTab(idx) }
+                                .padding(start = 11.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (tab.document.mode == NoteMode.INFINITE) BoundlessColors.StarSeaBlue else BoundlessColors.Emerald
+                                    )
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = tab.document.title,
+                                fontSize = 13.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) fg else subFg,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.width(130.dp)
+                            )
+                            IconButton(onClick = { onCloseTab(idx) }, modifier = Modifier.size(20.dp)) {
+                                Icon(Icons.Rounded.Close, contentDescription = "关闭标签", tint = subFg, modifier = Modifier.size(13.dp))
+                            }
+                        }
                     }
-                    val tabBorder = when {
-                        selected && isDark -> Color(0x4AFFFFFF)
-                        selected && !isDark -> Color(0xEEFFFFFF)
-                        else -> Color.Transparent
+                    IconButton(onClick = onNewInfiniteTab, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Rounded.Add, contentDescription = "新建无界标签", tint = subFg, modifier = Modifier.size(17.dp))
                     }
+                }
+
+                // Zoom percentage pill + Full Canvas Viewport Lock + Reset 100%
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (isDark) Color(0x20FFFFFF) else Color(0x99FFFFFF))
+                                .border(0.8.dp, if (isDark) Color(0x33FFFFFF) else Color(0xCCFFFFFF), RoundedCornerShape(14.dp))
+                                .liquidBounceClickable(onClick = onToggleZoomMenu)
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${state.zoomPercent}%",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = fg
+                            )
+                        }
+                        DropdownMenu(expanded = showZoomMenu, onDismissRequest = onToggleZoomMenu) {
+                            DropdownMenuItem(
+                                text = { Text(if (isCanvasLocked) "解除画面锁定（允许缩放与滑动）" else "锁定画面（禁止缩放与手指滑动）") },
+                                onClick = { onToggleZoomMenu(); onToggleZoomLock() }
+                            )
+                            if (activeTab.document.mode == NoteMode.PAGED) {
+                                DropdownMenuItem(
+                                    text = { Text("适配当前页满屏") },
+                                    onClick = { onToggleZoomMenu(); onFitPageWidth() }
+                                )
+                            }
+                            DropdownMenuItem(text = { Text("恢复 100%") }, onClick = { onToggleZoomMenu(); onZoomReset100() })
+                            DropdownMenuItem(text = { Text("适配全部内容") }, onClick = { onToggleZoomMenu(); onZoomFitAll() })
+                            DropdownMenuItem(text = { Text("回到画布原点") }, onClick = { onToggleZoomMenu(); onZoomOrigin() })
+                        }
+                    }
+
                     Row(
                         modifier = Modifier
+                            .widthIn(min = 112.dp)
+                            .height(34.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .background(tabBg)
-                            .border(1.dp, tabBorder, RoundedCornerShape(16.dp))
-                            .liquidBounceClickable(pressedScale = 0.96f) { onSwitchTab(idx) }
-                            .padding(start = 11.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .background(
+                                if (isCanvasLocked) BoundlessColors.StarSeaBlue
+                                else if (isDark) Color(0x26FFFFFF) else Color(0xB8FFFFFF)
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = if (isCanvasLocked) Color(0x99FFFFFF) else if (isDark) Color(0x38FFFFFF) else Color(0xEEFFFFFF),
+                                shape = RoundedCornerShape(16.dp)
+                            )
+                            .liquidBounceClickable(pressedScale = 0.94f, onClick = onToggleZoomLock)
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isCanvasLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                            contentDescription = if (isCanvasLocked) "解除画面锁定" else "锁定缩放与移动",
+                            tint = if (isCanvasLocked) Color.White else fg,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = if (isCanvasLocked) "已锁定" else "锁定画面",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isCanvasLocked) Color.White else fg
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (isDark) Color(0x22FFFFFF) else Color(0xA6FFFFFF))
+                            .border(
+                                width = 1.dp,
+                                color = if (isDark) Color(0x36FFFFFF) else Color(0xE0FFFFFF),
+                                shape = RoundedCornerShape(16.dp)
+                            )
+                            .liquidBounceClickable(pressedScale = 0.94f, onClick = onResetCenter100)
+                            .padding(horizontal = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CenterFocusStrong,
+                            contentDescription = "回归 100% 长宽及中心位置",
+                            tint = BoundlessColors.StarSeaBlue,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(text = "复位", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = fg)
+                    }
+                }
+
+                IconButton(onClick = onOpenSearch, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Rounded.Search, contentDescription = "画布内搜索", tint = fg, modifier = Modifier.size(19.dp))
+                }
+                if (activeTab.document.mode == NoteMode.INFINITE) {
+                    IconButton(onClick = onOpenFrames, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.Bookmark, contentDescription = "画板锚点", tint = BoundlessColors.StarSeaBlue, modifier = Modifier.size(19.dp))
+                    }
+                } else {
+                    IconButton(onClick = onOpenPageNav, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.GridView, contentDescription = "页面管理总览", tint = BoundlessColors.StarSeaBlue, modifier = Modifier.size(19.dp))
+                    }
+                }
+                IconButton(onClick = onOpenLayers, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Rounded.Layers, contentDescription = "图层管理", tint = fg, modifier = Modifier.size(19.dp))
+                }
+                IconButton(onClick = onToggleRuler, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        Icons.Rounded.Straighten,
+                        contentDescription = "虚拟直尺",
+                        tint = if (state.rulerState.visible) BoundlessColors.StarSeaBlue else fg,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                IconButton(onClick = onToggleZoomWindow, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        Icons.Rounded.ZoomIn,
+                        contentDescription = "放大书写窗",
+                        tint = if (state.zoomWindowOpen) BoundlessColors.StarSeaBlue else fg,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                IconButton(onClick = onOpenAudio, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        Icons.Rounded.Mic,
+                        contentDescription = "语音同步笔记",
+                        tint = if (state.audioState.isRecording) BoundlessColors.DangerRed
+                        else if (state.audioState.isPlaying) BoundlessColors.StarSeaBlue else fg,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                IconButton(onClick = onUndo, enabled = activeTab.undoRedo.canUndo, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "撤销", tint = if (activeTab.undoRedo.canUndo) fg else subFg.copy(alpha = 0.35f), modifier = Modifier.size(19.dp))
+                }
+                IconButton(onClick = onRedo, enabled = activeTab.undoRedo.canRedo, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = "重做", tint = if (activeTab.undoRedo.canRedo) fg else subFg.copy(alpha = 0.35f), modifier = Modifier.size(19.dp))
+                }
+                IconButton(onClick = onOpenPaper, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Rounded.GridOn, contentDescription = "纸张与底纹", tint = fg, modifier = Modifier.size(19.dp))
+                }
+                IconButton(onClick = onOpenExport, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Rounded.IosShare, contentDescription = "导出", tint = fg, modifier = Modifier.size(19.dp))
+                }
+                IconButton(onClick = onToggleFocus, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Rounded.Fullscreen, contentDescription = "全屏专注", tint = fg, modifier = Modifier.size(19.dp))
+                }
+            }
+        } else {
+            // SPLIT_HALF (500..839dp, e.g. Fenbi + BoundlessNote) & PHONE (< 500dp): clean zero-overflow layout
+            val isPhone = layoutTier == EditorLayoutTier.PHONE
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (isPhone) 4.dp else 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (isPhone) 2.dp else 5.dp)
+            ) {
+                IconButton(onClick = onBack, modifier = Modifier.size(if (isPhone) 34.dp else 36.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回书架", tint = fg, modifier = Modifier.size(20.dp))
+                }
+
+                // Compact Active Note Title & Multi-Tab Dropdown Switcher
+                Box(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isDark) Color(0x20FFFFFF) else Color(0x99FFFFFF))
+                            .border(0.8.dp, if (isDark) Color(0x32FFFFFF) else Color(0xCCFFFFFF), RoundedCornerShape(14.dp))
+                            .liquidBounceClickable(pressedScale = 0.97f) { showTabSwitcherMenu = true }
+                            .padding(horizontal = 9.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(7.dp)
                                 .clip(CircleShape)
-                                .background(
-                                    if (tab.document.mode == NoteMode.INFINITE) BoundlessColors.StarSeaBlue else BoundlessColors.Emerald
-                                )
+                                .background(if (activeTab.document.mode == NoteMode.INFINITE) BoundlessColors.StarSeaBlue else BoundlessColors.Emerald)
                         )
-                        Spacer(Modifier.width(6.dp))
                         Text(
-                            text = tab.document.title,
-                            fontSize = 13.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (selected) fg else subFg,
+                            text = activeTab.document.title,
+                            fontSize = if (isPhone) 12.5.sp else 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = fg,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.width(if (isCompact) 84.dp else 130.dp)
+                            modifier = Modifier.weight(1f, fill = false)
                         )
-                        IconButton(onClick = { onCloseTab(idx) }, modifier = Modifier.size(20.dp)) {
-                            Icon(Icons.Rounded.Close, contentDescription = "关闭标签", tint = subFg, modifier = Modifier.size(13.dp))
+                        if (state.openTabs.size > 1) {
+                            Text(
+                                text = "${state.openTabs.size}",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = BoundlessColors.StarSeaBlue,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(BoundlessColors.StarSeaBlue.copy(alpha = 0.16f))
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
                         }
+                        Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "切换标签", tint = subFg, modifier = Modifier.size(16.dp))
+                    }
+
+                    DropdownMenu(expanded = showTabSwitcherMenu, onDismissRequest = { showTabSwitcherMenu = false }) {
+                        state.openTabs.forEachIndexed { idx, tab ->
+                            val selected = idx == state.activeTabIndex
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = tab.document.title,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (selected) BoundlessColors.StarSeaBlue else Color.Unspecified,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                trailingIcon = if (state.openTabs.size > 1) {
+                                    {
+                                        IconButton(
+                                            onClick = {
+                                                onCloseTab(idx)
+                                                showTabSwitcherMenu = false
+                                            },
+                                            modifier = Modifier.size(22.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "关闭", modifier = Modifier.size(14.dp))
+                                        }
+                                    }
+                                } else null,
+                                onClick = {
+                                    onSwitchTab(idx)
+                                    showTabSwitcherMenu = false
+                                }
+                            )
+                        }
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                            text = { Text("新建无界标签") },
+                            onClick = {
+                                showTabSwitcherMenu = false
+                                onNewInfiniteTab()
+                            }
+                        )
                     }
                 }
-                IconButton(onClick = onNewInfiniteTab, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Rounded.Add, contentDescription = "新建无界标签", tint = subFg, modifier = Modifier.size(17.dp))
-                }
-            }
 
-            // Zoom percentage pill + Full Canvas Viewport Lock button (locks BOTH zoom & finger panning!)
-            val isCanvasLocked = state.preferences.zoomLocked
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Box {
+                if (!isPhone) {
+                    // Half-Screen: wide Lock Pill + Reset 100% Pill directly on bar
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (isDark) Color(0x20FFFFFF) else Color(0x99FFFFFF))
-                            .border(0.8.dp, if (isDark) Color(0x33FFFFFF) else Color(0xCCFFFFFF), RoundedCornerShape(14.dp))
-                            .liquidBounceClickable(onClick = onToggleZoomMenu)
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .widthIn(min = 90.dp)
+                            .height(33.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(
+                                if (isCanvasLocked) BoundlessColors.StarSeaBlue
+                                else if (isDark) Color(0x26FFFFFF) else Color(0xB8FFFFFF)
+                            )
+                            .border(
+                                1.dp,
+                                if (isCanvasLocked) Color(0x99FFFFFF) else if (isDark) Color(0x38FFFFFF) else Color(0xEEFFFFFF),
+                                RoundedCornerShape(16.dp)
+                            )
+                            .liquidBounceClickable(pressedScale = 0.94f, onClick = onToggleZoomLock)
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
                     ) {
+                        Icon(
+                            imageVector = if (isCanvasLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                            contentDescription = if (isCanvasLocked) "解除锁定" else "锁定画面",
+                            tint = if (isCanvasLocked) Color.White else fg,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
                         Text(
-                            text = "${state.zoomPercent}%",
-                            fontSize = 12.sp,
+                            text = if (isCanvasLocked) "已锁定" else "锁定画面",
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = fg
+                            color = if (isCanvasLocked) Color.White else fg
                         )
                     }
-                    DropdownMenu(expanded = showZoomMenu, onDismissRequest = onToggleZoomMenu) {
+
+                    Row(
+                        modifier = Modifier
+                            .height(33.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (isDark) Color(0x22FFFFFF) else Color(0xA6FFFFFF))
+                            .border(1.dp, if (isDark) Color(0x36FFFFFF) else Color(0xE0FFFFFF), RoundedCornerShape(16.dp))
+                            .liquidBounceClickable(pressedScale = 0.94f, onClick = onResetCenter100)
+                            .padding(horizontal = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(Icons.Rounded.CenterFocusStrong, contentDescription = "复位 100%", tint = BoundlessColors.StarSeaBlue, modifier = Modifier.size(15.dp))
+                        Text("复位", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = fg)
+                    }
+                } else {
+                    // Phone: compact Lock toggle pill
+                    Box(
+                        modifier = Modifier
+                            .size(width = 36.dp, height = 32.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                if (isCanvasLocked) BoundlessColors.StarSeaBlue
+                                else if (isDark) Color(0x24FFFFFF) else Color(0xAAFFFFFF)
+                            )
+                            .border(
+                                0.8.dp,
+                                if (isCanvasLocked) Color(0x99FFFFFF) else if (isDark) Color(0x36FFFFFF) else Color(0xDDFFFFFF),
+                                RoundedCornerShape(14.dp)
+                            )
+                            .liquidBounceClickable(pressedScale = 0.94f, onClick = onToggleZoomLock),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isCanvasLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                            contentDescription = if (isCanvasLocked) "解除画面锁定" else "锁定画面",
+                            tint = if (isCanvasLocked) Color.White else fg,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+
+                IconButton(onClick = onUndo, enabled = activeTab.undoRedo.canUndo, modifier = Modifier.size(if (isPhone) 32.dp else 34.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "撤销", tint = if (activeTab.undoRedo.canUndo) fg else subFg.copy(alpha = 0.35f), modifier = Modifier.size(19.dp))
+                }
+                IconButton(onClick = onRedo, enabled = activeTab.undoRedo.canRedo, modifier = Modifier.size(if (isPhone) 32.dp else 34.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = "重做", tint = if (activeTab.undoRedo.canRedo) fg else subFg.copy(alpha = 0.35f), modifier = Modifier.size(19.dp))
+                }
+
+                // Overflow "More" menu cleanly housing all secondary tools
+                Box {
+                    IconButton(onClick = { showOverflowMenu = true }, modifier = Modifier.size(if (isPhone) 32.dp else 34.dp)) {
+                        Icon(Icons.Rounded.MoreHoriz, contentDescription = "更多功能", tint = fg, modifier = Modifier.size(20.dp))
+                    }
+                    DropdownMenu(expanded = showOverflowMenu, onDismissRequest = { showOverflowMenu = false }) {
                         DropdownMenuItem(
-                            text = { Text(if (isCanvasLocked) "解除画面锁定（允许缩放与滑动）" else "锁定画面（禁止缩放与手指滑动）") },
-                            onClick = { onToggleZoomMenu(); onToggleZoomLock() }
+                            leadingIcon = { Icon(Icons.Rounded.CenterFocusStrong, contentDescription = null, tint = BoundlessColors.StarSeaBlue) },
+                            text = { Text("一键复位（100% 居中 · 当前 ${state.zoomPercent}%）") },
+                            onClick = { showOverflowMenu = false; onResetCenter100() }
                         )
                         if (activeTab.document.mode == NoteMode.PAGED) {
                             DropdownMenuItem(
-                                text = { Text("适配当前页满屏") },
-                                onClick = { onToggleZoomMenu(); onFitPageWidth() }
+                                leadingIcon = { Icon(Icons.Rounded.GridView, contentDescription = null, tint = BoundlessColors.StarSeaBlue) },
+                                text = { Text("页面总览（共 ${activeTab.document.pageCount} 页）") },
+                                onClick = { showOverflowMenu = false; onOpenPageNav() }
+                            )
+                        } else {
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Rounded.Bookmark, contentDescription = null, tint = BoundlessColors.StarSeaBlue) },
+                                text = { Text("画板锚点") },
+                                onClick = { showOverflowMenu = false; onOpenFrames() }
                             )
                         }
-                        DropdownMenuItem(text = { Text("恢复 100%") }, onClick = { onToggleZoomMenu(); onZoomReset100() })
-                        DropdownMenuItem(text = { Text("适配全部内容") }, onClick = { onToggleZoomMenu(); onZoomFitAll() })
-                        DropdownMenuItem(text = { Text("回到画布原点") }, onClick = { onToggleZoomMenu(); onZoomOrigin() })
-                    }
-                }
-
-                // Extra-wide frequently-used Canvas Lock Pill (locks both zoom AND finger drag, steady width!)
-                Row(
-                    modifier = Modifier
-                        .widthIn(min = if (isCompact) 78.dp else 112.dp)
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(
-                            if (isCanvasLocked) BoundlessColors.StarSeaBlue
-                            else if (isDark) Color(0x26FFFFFF) else Color(0xB8FFFFFF)
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.GridOn, contentDescription = null) },
+                            text = { Text("纸张底色与模板") },
+                            onClick = { showOverflowMenu = false; onOpenPaper() }
                         )
-                        .border(
-                            width = 1.dp,
-                            color = if (isCanvasLocked) Color(0x99FFFFFF) else if (isDark) Color(0x38FFFFFF) else Color(0xEEFFFFFF),
-                            shape = RoundedCornerShape(16.dp)
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                            text = { Text("画布内搜索") },
+                            onClick = { showOverflowMenu = false; onOpenSearch() }
                         )
-                        .liquidBounceClickable(pressedScale = 0.94f, onClick = onToggleZoomLock)
-                        .padding(horizontal = if (isCompact) 10.dp else 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = if (isCanvasLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                        contentDescription = if (isCanvasLocked) "解除画面锁定" else "锁定缩放与移动",
-                        tint = if (isCanvasLocked) Color.White else fg,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        text = if (isCanvasLocked) "已锁定" else "锁定画面",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isCanvasLocked) Color.White else fg
-                    )
-                }
-
-                // One-tap Reset to 100% Width/Height & Screen Center Pill right beside Lock
-                Row(
-                    modifier = Modifier
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(if (isDark) Color(0x22FFFFFF) else Color(0xA6FFFFFF))
-                        .border(
-                            width = 1.dp,
-                            color = if (isDark) Color(0x36FFFFFF) else Color(0xE0FFFFFF),
-                            shape = RoundedCornerShape(16.dp)
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.Layers, contentDescription = null) },
+                            text = { Text("图层管理") },
+                            onClick = { showOverflowMenu = false; onOpenLayers() }
                         )
-                        .liquidBounceClickable(pressedScale = 0.94f, onClick = onResetCenter100)
-                        .padding(horizontal = if (isCompact) 8.dp else 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.CenterFocusStrong,
-                        contentDescription = "回归 100% 长宽及中心位置",
-                        tint = BoundlessColors.StarSeaBlue,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    if (!isCompact) {
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "复位",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = fg
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.Straighten, contentDescription = null) },
+                            text = { Text(if (state.rulerState.visible) "隐藏虚拟直尺" else "打开虚拟直尺") },
+                            onClick = { showOverflowMenu = false; onToggleRuler() }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.ZoomIn, contentDescription = null) },
+                            text = { Text(if (state.zoomWindowOpen) "关闭放大书写窗" else "打开放大书写窗") },
+                            onClick = { showOverflowMenu = false; onToggleZoomWindow() }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.Mic, contentDescription = null) },
+                            text = { Text("语音同步笔记") },
+                            onClick = { showOverflowMenu = false; onOpenAudio() }
+                        )
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.ZoomOut, contentDescription = null) },
+                            text = { Text("适配全部内容") },
+                            onClick = { showOverflowMenu = false; onZoomFitAll() }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.IosShare, contentDescription = null) },
+                            text = { Text("导出图片 / PDF / 备份") },
+                            onClick = { showOverflowMenu = false; onOpenExport() }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.Fullscreen, contentDescription = null) },
+                            text = { Text("全屏专注模式") },
+                            onClick = { showOverflowMenu = false; onToggleFocus() }
                         )
                     }
-                }
-            }
-
-            IconButton(onClick = onOpenSearch, modifier = Modifier.size(34.dp)) {
-                Icon(Icons.Rounded.Search, contentDescription = "画布内搜索", tint = fg, modifier = Modifier.size(19.dp))
-            }
-
-            if (activeTab.document.mode == NoteMode.INFINITE) {
-                IconButton(onClick = onOpenFrames, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Rounded.Bookmark, contentDescription = "画板锚点", tint = BoundlessColors.StarSeaBlue, modifier = Modifier.size(19.dp))
-                }
-            } else {
-                IconButton(onClick = onOpenPageNav, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Rounded.GridView, contentDescription = "页面管理总览", tint = BoundlessColors.StarSeaBlue, modifier = Modifier.size(19.dp))
-                }
-            }
-
-            IconButton(onClick = onOpenLayers, modifier = Modifier.size(34.dp)) {
-                Icon(Icons.Rounded.Layers, contentDescription = "图层管理", tint = fg, modifier = Modifier.size(19.dp))
-            }
-            IconButton(onClick = onToggleRuler, modifier = Modifier.size(34.dp)) {
-                Icon(
-                    Icons.Rounded.Straighten,
-                    contentDescription = "虚拟直尺",
-                    tint = if (state.rulerState.visible) BoundlessColors.StarSeaBlue else fg,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
-            IconButton(onClick = onToggleZoomWindow, modifier = Modifier.size(34.dp)) {
-                Icon(
-                    Icons.Rounded.ZoomIn,
-                    contentDescription = "放大书写窗",
-                    tint = if (state.zoomWindowOpen) BoundlessColors.StarSeaBlue else fg,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
-            IconButton(onClick = onOpenAudio, modifier = Modifier.size(34.dp)) {
-                Icon(
-                    Icons.Rounded.Mic,
-                    contentDescription = "语音同步笔记",
-                    tint = if (state.audioState.isRecording) BoundlessColors.DangerRed
-                    else if (state.audioState.isPlaying) BoundlessColors.StarSeaBlue else fg,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
-
-            IconButton(onClick = onUndo, enabled = activeTab.undoRedo.canUndo, modifier = Modifier.size(34.dp)) {
-                Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "撤销", tint = if (activeTab.undoRedo.canUndo) fg else subFg.copy(alpha = 0.35f), modifier = Modifier.size(19.dp))
-            }
-            IconButton(onClick = onRedo, enabled = activeTab.undoRedo.canRedo, modifier = Modifier.size(34.dp)) {
-                Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = "重做", tint = if (activeTab.undoRedo.canRedo) fg else subFg.copy(alpha = 0.35f), modifier = Modifier.size(19.dp))
-            }
-
-            IconButton(onClick = onOpenPaper, modifier = Modifier.size(34.dp)) {
-                Icon(Icons.Rounded.GridOn, contentDescription = "纸张与底纹", tint = fg, modifier = Modifier.size(19.dp))
-            }
-            IconButton(onClick = onOpenExport, modifier = Modifier.size(34.dp)) {
-                Icon(Icons.Rounded.IosShare, contentDescription = "导出", tint = fg, modifier = Modifier.size(19.dp))
-            }
-            if (!isCompact) {
-                IconButton(onClick = onToggleFocus, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Rounded.Fullscreen, contentDescription = "全屏专注", tint = fg, modifier = Modifier.size(19.dp))
                 }
             }
         }
@@ -1606,7 +1906,8 @@ private fun FloatingToolPill(
     modifier: Modifier = Modifier
 ) {
     val s = scaleFactor.coerceIn(0.72f, 1.35f)
-    val visibleSlots = if (isCompact) state.preferences.penSlots.take(3) else state.preferences.penSlots
+    // Always keep all 5 pen slots reachable (bar scrolls cleanly in half-screen) so active pen never disappears
+    val visibleSlots = state.preferences.penSlots
     var pinchScaleSnapshot by remember { mutableFloatStateOf(s) }
     pinchScaleSnapshot = s
     val currentOnDragBy by rememberUpdatedState(onDragBy)
@@ -1691,12 +1992,12 @@ private fun FloatingToolPill(
 
             ToolIconBtn(Icons.Rounded.AutoFixNormal, "橡皮", state.activeTool == EditorTool.ERASER, isDark, s) { onSelectTool(EditorTool.ERASER) }
             ToolIconBtn(Icons.Rounded.VisibilityOff, "遮挡胶带", state.activeTool == EditorTool.TAPE, isDark, s) { onSelectTool(EditorTool.TAPE) }
-            ToolIconBtn(Icons.Rounded.SelectAll, "套索", state.activeTool == EditorTool.LASSO, isDark, s) { onSelectTool(EditorTool.LASSO) }
+            ToolIconBtn(Icons.Rounded.SelectAll, "框选/圈选", state.activeTool == EditorTool.LASSO, isDark, s) { onSelectTool(EditorTool.LASSO) }
             ToolIconBtn(Icons.Rounded.AutoAwesome, "图形", state.activeTool == EditorTool.SHAPE, isDark, s) { onSelectTool(EditorTool.SHAPE) }
             ToolIconBtn(Icons.Rounded.Hub, "连线", state.activeTool == EditorTool.CONNECTOR, isDark, s) { onSelectTool(EditorTool.CONNECTOR) }
+            ToolIconBtn(Icons.Rounded.TextFields, "文本", state.activeTool == EditorTool.TEXT, isDark, s) { onSelectTool(EditorTool.TEXT) }
+            ToolIconBtn(Icons.AutoMirrored.Rounded.StickyNote2, "便签", state.activeTool == EditorTool.STICKY, isDark, s) { onSelectTool(EditorTool.STICKY) }
             if (!isCompact) {
-                ToolIconBtn(Icons.Rounded.TextFields, "文本", state.activeTool == EditorTool.TEXT, isDark, s) { onSelectTool(EditorTool.TEXT) }
-                ToolIconBtn(Icons.AutoMirrored.Rounded.StickyNote2, "便签", state.activeTool == EditorTool.STICKY, isDark, s) { onSelectTool(EditorTool.STICKY) }
                 ToolIconBtn(Icons.Rounded.CropFree, "画板", state.activeTool == EditorTool.FRAME, isDark, s) { onSelectTool(EditorTool.FRAME) }
             }
             ToolIconBtn(Icons.Rounded.PhotoLibrary, "快捷插图", quickPhotosActive, isDark, s, onOpenQuickPhotos)
@@ -1820,6 +2121,131 @@ private fun FloatingToolPill(
 }
 
 @Composable
+private fun PhoneBottomToolDock(
+    state: AppUiState,
+    isDark: Boolean,
+    collapsed: Boolean,
+    quickPhotosActive: Boolean,
+    onSelectPenSlot: (Int) -> Unit,
+    onSelectTool: (EditorTool) -> Unit,
+    onOpenQuickPhotos: () -> Unit,
+    onOpenInsert: () -> Unit,
+    onToggleFingerWrite: () -> Unit,
+    onToggleCollapsed: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val fg = if (isDark) Color(0xFFF2F4F8) else BoundlessColors.InkPrimary
+    if (collapsed) {
+        GlassPillSurface(
+            darkSurface = isDark,
+            shape = RoundedCornerShape(22.dp),
+            shadowElevation = 12.dp,
+            modifier = modifier.liquidBounceClickable(onClick = onToggleCollapsed)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(Icons.Rounded.Draw, contentDescription = null, tint = BoundlessColors.StarSeaBlue, modifier = Modifier.size(16.dp))
+                Text("工具栏", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = fg)
+                Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "展开工具栏", tint = fg, modifier = Modifier.size(16.dp))
+            }
+        }
+        return
+    }
+
+    val s = 0.92f
+    GlassPillSurface(
+        darkSurface = isDark,
+        shape = RoundedCornerShape(24.dp),
+        shadowElevation = 14.dp,
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 7.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (isDark) Color(0x1EFFFFFF) else Color(0x88FFFFFF))
+                    .liquidBounceClickable(onClick = onToggleCollapsed),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "收起工具栏", tint = fg, modifier = Modifier.size(18.dp))
+            }
+
+            state.preferences.penSlots.forEachIndexed { idx, slot ->
+                val isSelected = state.activeTool == EditorTool.PEN && state.preferences.activePenSlotIndex == idx
+                PenSlotButton(
+                    colorArgb = slot.colorArgb,
+                    brushType = slot.brushType,
+                    width = slot.baseWidth,
+                    selected = isSelected,
+                    isDark = isDark,
+                    scaleFactor = s,
+                    onClick = { onSelectPenSlot(idx) }
+                )
+            }
+
+            ToolDivider(vertical = false, isDark = isDark, scaleFactor = s)
+
+            ToolIconBtn(Icons.Rounded.AutoFixNormal, "橡皮", state.activeTool == EditorTool.ERASER, isDark, s) { onSelectTool(EditorTool.ERASER) }
+            ToolIconBtn(Icons.Rounded.SelectAll, "框选/圈选", state.activeTool == EditorTool.LASSO, isDark, s) { onSelectTool(EditorTool.LASSO) }
+            ToolIconBtn(Icons.Rounded.PhotoLibrary, "快捷插图", quickPhotosActive, isDark, s, onOpenQuickPhotos)
+            ToolIconBtn(Icons.Rounded.Add, "插入", false, isDark, s, onOpenInsert)
+
+            val fingerOn = state.preferences.fingerWritingEnabled
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(
+                        if (fingerOn) BoundlessColors.StarSeaBlue.copy(alpha = if (isDark) 0.34f else 0.16f)
+                        else if (isDark) Color(0x1EFFFFFF) else Color(0x88FFFFFF)
+                    )
+                    .border(
+                        0.8.dp,
+                        if (fingerOn) BoundlessColors.StarSeaBlue.copy(alpha = 0.45f)
+                        else if (isDark) Color(0x28FFFFFF) else Color(0xCCFFFFFF),
+                        RoundedCornerShape(13.dp)
+                    )
+                    .liquidBounceClickable(onClick = onToggleFingerWrite)
+                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Icon(
+                    imageVector = if (fingerOn) Icons.Rounded.TouchApp else Icons.Rounded.DoNotTouch,
+                    contentDescription = null,
+                    tint = if (fingerOn) BoundlessColors.StarSeaBlue else fg,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = if (fingerOn) "手写" else "滑屏",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (fingerOn) BoundlessColors.StarSeaBlue else fg
+                )
+            }
+
+            ToolDivider(vertical = false, isDark = isDark, scaleFactor = s)
+
+            ToolIconBtn(Icons.Rounded.VisibilityOff, "遮挡胶带", state.activeTool == EditorTool.TAPE, isDark, s) { onSelectTool(EditorTool.TAPE) }
+            ToolIconBtn(Icons.Rounded.AutoAwesome, "图形", state.activeTool == EditorTool.SHAPE, isDark, s) { onSelectTool(EditorTool.SHAPE) }
+            ToolIconBtn(Icons.Rounded.TextFields, "文本", state.activeTool == EditorTool.TEXT, isDark, s) { onSelectTool(EditorTool.TEXT) }
+            ToolIconBtn(Icons.AutoMirrored.Rounded.StickyNote2, "便签", state.activeTool == EditorTool.STICKY, isDark, s) { onSelectTool(EditorTool.STICKY) }
+            ToolIconBtn(Icons.Rounded.Hub, "连线", state.activeTool == EditorTool.CONNECTOR, isDark, s) { onSelectTool(EditorTool.CONNECTOR) }
+            ToolIconBtn(Icons.Rounded.PanTool, "抓手", state.activeTool == EditorTool.HAND, isDark, s) { onSelectTool(EditorTool.HAND) }
+        }
+    }
+}
+
+@Composable
 private fun ToolbarScalePopover(
     scale: Float,
     vertical: Boolean,
@@ -1838,7 +2264,8 @@ private fun ToolbarScalePopover(
         shape = RoundedCornerShape(24.dp),
         shadowElevation = 14.dp,
         modifier = modifier
-            .width(308.dp)
+            .fillMaxWidth()
+            .widthIn(max = 308.dp)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

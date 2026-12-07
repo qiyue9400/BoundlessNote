@@ -132,6 +132,13 @@ enum class ToolbarDock(val displayName: String) {
 }
 
 @Serializable
+enum class NoteSortMode(val displayName: String) {
+    UPDATED_DESC("最近修改"),
+    CREATED_DESC("最新创建"),
+    TITLE_ASC("按名称")
+}
+
+@Serializable
 enum class ConnectorStyle(val displayName: String) {
     CURVED("曲线"),
     ORTHOGONAL("折线"),
@@ -659,6 +666,8 @@ data class AppPreferences(
     val preferencesVersion: Int = 2,
     val penSlots: List<PenSlot> = defaultPenSlots(),
     val activePenSlotIndex: Int = 0,
+    val activeTool: EditorTool = EditorTool.PEN,
+    val connectorStyle: ConnectorStyle = ConnectorStyle.CURVED,
     val eraserMode: EraserMode = EraserMode.STROKE,
     val eraserRadius: Float = 22f,
     val lassoMode: LassoMode = LassoMode.FREEFORM,
@@ -670,7 +679,23 @@ data class AppPreferences(
     val toolbarOffsetXRatio: Float = -1f,
     val toolbarOffsetYRatio: Float = -1f,
     val toolbarVertical: Boolean = false,
+    val phoneToolbarCollapsed: Boolean = false,
     val smartDarkInversion: Boolean = true,
+    val showMinimap: Boolean = true,
+    val isFocusMode: Boolean = false,
+    val rulerVisible: Boolean = false,
+    val rulerAngleDeg: Float = 0f,
+    val zoomWindowOpen: Boolean = false,
+    val bookshelfGridView: Boolean = true,
+    val bookshelfSortMode: NoteSortMode = NoteSortMode.UPDATED_DESC,
+    val bookshelfSidebarOpen: Boolean = true,
+    val newNotePaper: PaperBackground = PaperBackground.WARM_PAPER,
+    val newNoteGrid: GridPattern = GridPattern.NARROW_LINED,
+    val newNotePreset: PagePreset = PagePreset.FULL_LANDSCAPE,
+    val newNoteGridSpacing: Float = 36f,
+    val newNoteGridOpacity: Float = 1.0f,
+    val newNotePageCount: Int = 1,
+    val newNoteShowFooter: Boolean = true,
     val customColors: List<Int> = emptyList(),
     val tapeColorArgb: Int = 0xFF2563EB.toInt(),
     val tapePattern: TapePattern = TapePattern.STRIPES,

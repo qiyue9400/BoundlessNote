@@ -394,9 +394,27 @@ class InfiniteCanvasView(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        if (w > 0 && h > 0 && pendingInitialPagedFit && document.mode == NoteMode.PAGED) {
+        if (w <= 0 || h <= 0) return
+        if (pendingInitialPagedFit && document.mode == NoteMode.PAGED) {
             pendingInitialPagedFit = false
             calibrateAndFitFullScreenIfNeeded()
+            invalidate()
+        } else if (oldw > 0 && kotlin.math.abs(w - oldw) >= 48 && document.mode == NoteMode.PAGED) {
+            // Entering/adjusting split-screen (e.g. half Fenbi + half BoundlessNote) or rotating phone:
+            // automatically refit page width while preserving current vertical writing position!
+            val refit = PagedNotebookPolicy.computeSplitScreenRefitViewport(
+                doc = document,
+                currentViewport = viewport,
+                oldWidth = oldw,
+                oldHeight = oldh,
+                newWidth = w,
+                newHeight = h
+            )
+            viewport.tx = refit.tx
+            viewport.ty = refit.ty
+            viewport.scale = refit.scale
+            callbacks.onViewportChanged(viewport.toState())
+            updateVisiblePageIndex()
             invalidate()
         }
     }

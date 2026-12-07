@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -95,9 +96,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.boundlessnote.app.model.AppPreferences
 import com.boundlessnote.app.model.FolderItem
 import com.boundlessnote.app.model.GridPattern
 import com.boundlessnote.app.model.NoteMode
+import com.boundlessnote.app.model.NoteSortMode
 import com.boundlessnote.app.model.NoteSummary
 import com.boundlessnote.app.model.PagePreset
 import com.boundlessnote.app.model.PaperBackground
@@ -109,7 +112,6 @@ import com.boundlessnote.app.ui.theme.liquidGlassAmbientBackdrop
 import com.boundlessnote.app.viewmodel.AppUiState
 import com.boundlessnote.app.viewmodel.AppViewModel
 import com.boundlessnote.app.viewmodel.BookshelfFilter
-import com.boundlessnote.app.viewmodel.NoteSortMode
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -123,7 +125,7 @@ fun BookshelfScreen(
     onImportPdfAsNewNote: () -> Unit,
     onImportBnote: () -> Unit
 ) {
-    var sidebarOpen by remember { mutableStateOf(true) }
+    var compactDrawerOpen by remember { mutableStateOf(false) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var showNewPagedDialog by remember { mutableStateOf(false) }
     var renamingNote by remember { mutableStateOf<NoteSummary?>(null) }
@@ -140,10 +142,12 @@ fun BookshelfScreen(
             .liquidGlassAmbientBackdrop()
             .statusBarsPadding()
     ) {
-        val wideLayout = maxWidth >= 760.dp
+        val isPhone = maxWidth < 520.dp
+        val wideLayout = maxWidth >= 840.dp
+        val wideSidebarOpen = state.bookshelfSidebarOpen
 
         Row(modifier = Modifier.fillMaxSize()) {
-            if (wideLayout && sidebarOpen) {
+            if (wideLayout && wideSidebarOpen) {
                 BookshelfSidebar(
                     state = state,
                     allTags = allTags,
@@ -163,38 +167,19 @@ fun BookshelfScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .padding(horizontal = 20.dp, vertical = 14.dp)
+                    .padding(horizontal = if (isPhone) 14.dp else 20.dp, vertical = if (isPhone) 10.dp else 14.dp)
             ) {
-                // Top Action Header (iOS 26 Liquid Glass floating controls)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    GlassPillSurface(
-                        darkSurface = false,
-                        shape = CircleShape,
-                        shadowElevation = 6.dp,
-                        modifier = Modifier.size(42.dp)
-                    ) {
-                        IconButton(onClick = { sidebarOpen = !sidebarOpen }, modifier = Modifier.fillMaxSize()) {
-                            Icon(Icons.Rounded.Menu, contentDescription = "切换侧边栏", tint = BoundlessColors.InkPrimary, modifier = Modifier.size(20.dp))
-                        }
-                    }
-
-                    // Search Bar (iOS Liquid Glass frosted search capsule)
+                val searchCapsule: @Composable (Modifier) -> Unit = { mod ->
                     GlassPillSurface(
                         darkSurface = false,
                         shape = RoundedCornerShape(22.dp),
                         shadowElevation = 8.dp,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
+                        modifier = mod.height(42.dp)
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 15.dp),
+                                .padding(horizontal = 14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
@@ -206,7 +191,13 @@ fun BookshelfScreen(
                             Spacer(Modifier.width(8.dp))
                             Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                                 if (state.searchQuery.isEmpty()) {
-                                    Text("搜索标题、正文、便利贴或画板...", fontSize = 14.sp, color = BoundlessColors.InkSecondary)
+                                    Text(
+                                        if (isPhone) "搜索笔记、正文或画板..." else "搜索标题、正文、便利贴或画板...",
+                                        fontSize = 13.sp,
+                                        color = BoundlessColors.InkSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                                 BasicTextField(
                                     value = state.searchQuery,
@@ -218,17 +209,18 @@ fun BookshelfScreen(
                             }
                         }
                     }
+                }
 
-                    // Sort & View Toggle inside a unified Liquid Glass capsule
+                val sortViewCapsule: @Composable () -> Unit = {
                     GlassPillSurface(
                         darkSurface = false,
                         shape = RoundedCornerShape(22.dp),
                         shadowElevation = 6.dp
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 3.dp)) {
                             Box {
-                                IconButton(onClick = { showSortMenu = true }, modifier = Modifier.size(38.dp)) {
-                                    Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = "排序", tint = BoundlessColors.InkPrimary, modifier = Modifier.size(20.dp))
+                                IconButton(onClick = { showSortMenu = true }, modifier = Modifier.size(36.dp)) {
+                                    Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = "排序", tint = BoundlessColors.InkPrimary, modifier = Modifier.size(19.dp))
                                 }
                                 DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
                                     NoteSortMode.entries.forEach { m ->
@@ -242,18 +234,19 @@ fun BookshelfScreen(
                                     }
                                 }
                             }
-                            IconButton(onClick = { viewModel.toggleGridView() }, modifier = Modifier.size(38.dp)) {
+                            IconButton(onClick = { viewModel.toggleGridView() }, modifier = Modifier.size(36.dp)) {
                                 Icon(
                                     imageVector = if (state.isGridView) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
                                     contentDescription = "切换视图",
                                     tint = BoundlessColors.InkPrimary,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
                         }
                     }
+                }
 
-                    // Import menu (PDF / .bnote)
+                val importCapsule: @Composable () -> Unit = {
                     Box {
                         GlassPillSurface(
                             darkSurface = false,
@@ -262,10 +255,10 @@ fun BookshelfScreen(
                             modifier = Modifier.liquidBounceClickable { showImportMenu = true }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(horizontal = if (wideLayout) 13.dp else 10.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Rounded.FileUpload, contentDescription = null, tint = BoundlessColors.InkPrimary, modifier = Modifier.size(17.dp))
+                                Icon(Icons.Rounded.FileUpload, contentDescription = "导入", tint = BoundlessColors.InkPrimary, modifier = Modifier.size(17.dp))
                                 if (wideLayout) {
                                     Spacer(Modifier.width(5.dp))
                                     Text("导入", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = BoundlessColors.InkPrimary)
@@ -285,34 +278,92 @@ fun BookshelfScreen(
                             )
                         }
                     }
+                }
 
-                    GlassPillSurface(
-                        darkSurface = false,
-                        shape = RoundedCornerShape(22.dp),
-                        shadowElevation = 8.dp,
-                        modifier = Modifier.liquidBounceClickable { showNewPagedDialog = true }
-                    ) {
+                if (isPhone) {
+                    // Phone 2-row crisp header (zero crowding)
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.Article, contentDescription = null, tint = BoundlessColors.StarSeaBlue, modifier = Modifier.size(17.dp))
-                            if (wideLayout) {
-                                Spacer(Modifier.width(6.dp))
-                                Text("新建笔记", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = BoundlessColors.InkPrimary)
+                            GlassPillSurface(
+                                darkSurface = false,
+                                shape = CircleShape,
+                                shadowElevation = 6.dp,
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                IconButton(onClick = { compactDrawerOpen = !compactDrawerOpen }, modifier = Modifier.fillMaxSize()) {
+                                    Icon(Icons.Rounded.Menu, contentDescription = "打开侧边栏", tint = BoundlessColors.InkPrimary, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                            Text(
+                                text = "界笔",
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = BoundlessColors.InkPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            sortViewCapsule()
+                            importCapsule()
+                        }
+                        searchCapsule(Modifier.fillMaxWidth())
+                    }
+                } else {
+                    // Half-screen & Tablet wide single-row header
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(if (wideLayout) 10.dp else 8.dp)
+                    ) {
+                        GlassPillSurface(
+                            darkSurface = false,
+                            shape = CircleShape,
+                            shadowElevation = 6.dp,
+                            modifier = Modifier.size(42.dp)
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    if (wideLayout) viewModel.setBookshelfSidebarOpen(!wideSidebarOpen)
+                                    else compactDrawerOpen = !compactDrawerOpen
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                Icon(Icons.Rounded.Menu, contentDescription = "切换侧边栏", tint = BoundlessColors.InkPrimary, modifier = Modifier.size(20.dp))
                             }
                         }
-                    }
 
-                    Button(
-                        onClick = { viewModel.createAndOpenNote(NoteMode.INFINITE) },
-                        shape = RoundedCornerShape(22.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = BoundlessColors.StarSeaBlue),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
-                    ) {
-                        Icon(Icons.Rounded.AllInclusive, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("新建无界笔记", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        searchCapsule(Modifier.weight(1f))
+                        sortViewCapsule()
+                        importCapsule()
+
+                        GlassPillSurface(
+                            darkSurface = false,
+                            shape = RoundedCornerShape(22.dp),
+                            shadowElevation = 8.dp,
+                            modifier = Modifier.liquidBounceClickable { showNewPagedDialog = true }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = if (wideLayout) 14.dp else 11.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.Article, contentDescription = "新建笔记", tint = BoundlessColors.StarSeaBlue, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(if (wideLayout) "新建笔记" else "新建", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = BoundlessColors.InkPrimary)
+                            }
+                        }
+
+                        Button(
+                            onClick = { viewModel.createAndOpenNote(NoteMode.INFINITE) },
+                            shape = RoundedCornerShape(22.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = BoundlessColors.StarSeaBlue),
+                            contentPadding = PaddingValues(horizontal = if (wideLayout) 16.dp else 12.dp, vertical = 10.dp)
+                        ) {
+                            Icon(Icons.Rounded.AllInclusive, contentDescription = "新建无界笔记", modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(if (wideLayout) "新建无界笔记" else "无界", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
 
@@ -420,10 +471,10 @@ fun BookshelfScreen(
                     }
                 } else if (state.isGridView) {
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 232.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                        contentPadding = PaddingValues(bottom = 24.dp),
+                        columns = if (isPhone) GridCells.Fixed(2) else GridCells.Adaptive(minSize = 220.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (isPhone) 12.dp else 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (isPhone) 12.dp else 16.dp),
+                        contentPadding = PaddingValues(bottom = if (isPhone) 96.dp else 24.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(notes, key = { it.id }) { summary ->
@@ -444,7 +495,7 @@ fun BookshelfScreen(
                 } else {
                     LazyColumn(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(bottom = 24.dp),
+                        contentPadding = PaddingValues(bottom = if (isPhone) 96.dp else 24.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(notes, key = { it.id }) { summary ->
@@ -464,30 +515,72 @@ fun BookshelfScreen(
             }
         }
 
-        // Compact / Split-screen overlay drawer for sidebar
-        if (!wideLayout && sidebarOpen) {
+        // Phone bottom thumb-zone quick create capsule (one-handed ergonomics)
+        if (isPhone && !compactDrawerOpen) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 14.dp, bottom = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                GlassPillSurface(
+                    darkSurface = false,
+                    shape = RoundedCornerShape(24.dp),
+                    shadowElevation = 12.dp,
+                    modifier = Modifier.liquidBounceClickable { showNewPagedDialog = true }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.Article, contentDescription = "新建笔记", tint = BoundlessColors.StarSeaBlue, modifier = Modifier.size(18.dp))
+                        Text("新建笔记", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = BoundlessColors.InkPrimary)
+                    }
+                }
+                Button(
+                    onClick = { viewModel.createAndOpenNote(NoteMode.INFINITE) },
+                    shape = RoundedCornerShape(24.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = BoundlessColors.StarSeaBlue),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    Icon(Icons.Rounded.AllInclusive, contentDescription = "新建无界笔记", modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("无界", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
+        // Compact / Split-screen overlay drawer for sidebar (starts closed; tap backdrop to dismiss)
+        if (!wideLayout && compactDrawerOpen) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0x55000000))
-                    .clickable { sidebarOpen = false }
+                    .background(Color(0x52000000))
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                        compactDrawerOpen = false
+                    }
             ) {
                 BookshelfSidebar(
                     state = state,
                     allTags = allTags,
                     onSelectFilter = { f, id ->
                         viewModel.selectFilter(f, id)
-                        sidebarOpen = false
+                        compactDrawerOpen = false
                     },
                     onSelectTag = {
                         viewModel.selectTag(it)
-                        sidebarOpen = false
+                        compactDrawerOpen = false
                     },
                     onCreateFolder = { showCreateFolderDialog = true },
                     onDeleteFolder = { viewModel.deleteFolder(it) },
                     modifier = Modifier
-                        .width(260.dp)
+                        .padding(start = 10.dp, top = 10.dp, bottom = 10.dp)
+                        .width(268.dp)
                         .fillMaxHeight()
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
                 )
             }
         }
@@ -518,7 +611,17 @@ fun BookshelfScreen(
 
     if (showNewPagedDialog) {
         CreateNoteTemplateDialog(
+            defaults = state.preferences,
             onCreate = { title, mode, paper, grid, preset, spacing, opacity, pageCount, showFooter, tags ->
+                viewModel.saveNewNoteDefaults(
+                    paper = paper,
+                    grid = grid,
+                    preset = preset,
+                    gridSpacing = spacing,
+                    gridOpacity = opacity,
+                    pageCount = pageCount,
+                    showFooter = showFooter
+                )
                 viewModel.createAndOpenNote(
                     mode = mode,
                     title = title,
@@ -1025,6 +1128,7 @@ private fun NoteListRow(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CreateNoteTemplateDialog(
+    defaults: AppPreferences,
     onCreate: (
         title: String,
         mode: NoteMode,
@@ -1041,13 +1145,13 @@ private fun CreateNoteTemplateDialog(
 ) {
     var title by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf(NoteMode.PAGED) }
-    var paper by remember { mutableStateOf(PaperBackground.WARM_PAPER) }
-    var grid by remember { mutableStateOf(GridPattern.NARROW_LINED) }
-    var preset by remember { mutableStateOf(PagePreset.FULL_LANDSCAPE) }
-    var gridSpacing by remember { mutableFloatStateOf(36f) }
-    var gridOpacity by remember { mutableFloatStateOf(1.0f) }
-    var initialPageCount by remember { mutableIntStateOf(1) }
-    var showPageFooter by remember { mutableStateOf(true) }
+    var paper by remember { mutableStateOf(defaults.newNotePaper) }
+    var grid by remember { mutableStateOf(defaults.newNoteGrid) }
+    var preset by remember { mutableStateOf(defaults.newNotePreset) }
+    var gridSpacing by remember { mutableFloatStateOf(defaults.newNoteGridSpacing) }
+    var gridOpacity by remember { mutableFloatStateOf(defaults.newNoteGridOpacity) }
+    var initialPageCount by remember { mutableIntStateOf(defaults.newNotePageCount) }
+    var showPageFooter by remember { mutableStateOf(defaults.newNoteShowFooter) }
     var selectedTags by remember { mutableStateOf(setOf<String>()) }
     val presetTags = remember { listOf("课堂", "工作", "复习", "灵感", "草稿") }
 

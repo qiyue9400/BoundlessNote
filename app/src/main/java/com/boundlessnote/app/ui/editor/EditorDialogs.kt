@@ -152,7 +152,8 @@ fun PenSettingsPopover(
         darkSurface = darkSurface,
         shape = RoundedCornerShape(22.dp),
         modifier = modifier
-            .width(356.dp)
+            .fillMaxWidth()
+            .widthIn(max = 356.dp)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -331,7 +332,8 @@ fun TapeSettingsPopover(
         darkSurface = darkSurface,
         shape = RoundedCornerShape(22.dp),
         modifier = modifier
-            .width(330.dp)
+            .fillMaxWidth()
+            .widthIn(max = 330.dp)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -400,7 +402,8 @@ fun EraserSettingsPopover(
         darkSurface = darkSurface,
         shape = RoundedCornerShape(22.dp),
         modifier = modifier
-            .width(300.dp)
+            .fillMaxWidth()
+            .widthIn(max = 300.dp)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1952,7 +1955,8 @@ fun RecentPhotosPopover(
         shadowElevation = 16.dp,
         tintBoost = 1.1f,
         modifier = modifier
-            .width(412.dp)
+            .fillMaxWidth()
+            .widthIn(max = 412.dp)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

@@ -138,6 +138,36 @@ object PagedNotebookPolicy {
         return ViewportTransform(tx, ty, scale)
     }
 
+    /**
+     * Smoothly refits a paged document's width when entering or resizing Huawei split-screen / phone orientation,
+     * keeping the user's current vertical writing anchor intact so notes never jump or get clipped off-screen.
+     */
+    fun computeSplitScreenRefitViewport(
+        doc: NoteDocument,
+        currentViewport: ViewportTransform,
+        oldWidth: Int,
+        oldHeight: Int,
+        newWidth: Int,
+        newHeight: Int
+    ): ViewportTransform {
+        if (newWidth <= 0 || newHeight <= 0) return currentViewport
+        val pw = doc.effectivePageWidth().coerceAtLeast(1f)
+        val totalBottomWorld = lastPageBottomWorld(doc)
+        val anchorScreenY = if (oldHeight > 0) oldHeight * 0.25f else newHeight * 0.25f
+        val anchorWorldY = currentViewport.screenToWorldY(anchorScreenY).coerceIn(0f, totalBottomWorld)
+
+        val newScale = (newWidth.toDouble() / pw.toDouble()).coerceIn(0.32, 3.8)
+        val newTx = (newWidth - pw * newScale) * 0.5
+        val rawTy = newHeight * 0.25 - anchorWorldY * newScale
+        val renderedTotalH = totalBottomWorld * newScale
+        val newTy = if (renderedTotalH <= newHeight) {
+            (newHeight - renderedTotalH) * 0.5
+        } else {
+            rawTy.coerceIn(newHeight - renderedTotalH - 24.0, 12.0)
+        }
+        return ViewportTransform(newTx, newTy, newScale)
+    }
+
     fun pageIndexForWorldY(doc: NoteDocument, worldY: Float): Int {
         val count = max(1, doc.pageCount)
         val pitch = max(1f, pagePitchWorld(doc))

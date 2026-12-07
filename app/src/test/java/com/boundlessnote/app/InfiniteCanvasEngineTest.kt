@@ -24,6 +24,7 @@ import com.boundlessnote.app.model.AppPreferences
 import com.boundlessnote.app.model.BASE_LAYER_ID
 import com.boundlessnote.app.model.BrushType
 import com.boundlessnote.app.model.ConnectorItem
+import com.boundlessnote.app.model.ConnectorStyle
 import com.boundlessnote.app.model.DEFAULT_LAYER_ID
 import com.boundlessnote.app.model.EditorTool
 import com.boundlessnote.app.model.EraserMode
@@ -33,6 +34,7 @@ import com.boundlessnote.app.model.LassoMode
 import com.boundlessnote.app.model.LayerItem
 import com.boundlessnote.app.model.NoteDocument
 import com.boundlessnote.app.model.NoteMode
+import com.boundlessnote.app.model.NoteSortMode
 import com.boundlessnote.app.model.PagePreset
 import com.boundlessnote.app.model.PaperBackground
 import com.boundlessnote.app.model.RecognizedShapeType
@@ -1000,5 +1002,119 @@ class InfiniteCanvasEngineTest {
         val prefs = AppPreferences(lassoMode = LassoMode.RECTANGLE)
         val decoded = json.decodeFromString<AppPreferences>(json.encodeToString(prefs))
         assertEquals(LassoMode.RECTANGLE, decoded.lassoMode)
+    }
+
+    @Test
+    fun allEditorAndBookshelfPreferencesPersistAcrossRepositoryReloads() {
+        val tempDir = Files.createTempDirectory("boundless_prefs_persist_test").toFile()
+        try {
+            val repo = NoteRepository(tempDir)
+            repo.loadOrSeedLibrary()
+
+            val customSlots = AppPreferences.defaultPenSlots().toMutableList().apply {
+                this[1] = this[1].copy(brushType = BrushType.FOUNTAIN_PEN, baseWidth = 6.5f, pressureEnabled = false)
+            }
+            val savedPrefs = AppPreferences(
+                penSlots = customSlots,
+                activePenSlotIndex = 1,
+                activeTool = EditorTool.LASSO,
+                connectorStyle = ConnectorStyle.ORTHOGONAL,
+                eraserMode = EraserMode.PIXEL,
+                eraserRadius = 34f,
+                lassoMode = LassoMode.RECTANGLE,
+                fingerWritingEnabled = true,
+                zoomLocked = true,
+                autoStraightenHighlighter = false,
+                toolbarScale = 1.15f,
+                toolbarOffsetXRatio = 1f,
+                toolbarOffsetYRatio = 0.45f,
+                toolbarVertical = true,
+                phoneToolbarCollapsed = true,
+                smartDarkInversion = false,
+                showMinimap = false,
+                isFocusMode = true,
+                rulerVisible = true,
+                rulerAngleDeg = 45f,
+                zoomWindowOpen = true,
+                bookshelfGridView = false,
+                bookshelfSortMode = NoteSortMode.TITLE_ASC,
+                bookshelfSidebarOpen = false,
+                newNotePaper = PaperBackground.EYE_CARE_GREEN,
+                newNoteGrid = GridPattern.SMALL_WAVE,
+                newNotePreset = PagePreset.A4,
+                newNoteGridSpacing = 44f,
+                newNoteGridOpacity = 0.72f,
+                newNotePageCount = 5,
+                newNoteShowFooter = false
+            )
+            repo.updatePreferences(savedPrefs)
+
+            // Reload fresh repository instance simulating full app restart next day
+            val reloadedRepo = NoteRepository(tempDir)
+            val reloaded = reloadedRepo.loadOrSeedLibrary().preferences
+            assertEquals(1, reloaded.activePenSlotIndex)
+            assertEquals(BrushType.FOUNTAIN_PEN, reloaded.penSlots[1].brushType)
+            assertEquals(6.5f, reloaded.penSlots[1].baseWidth, 1e-3f)
+            assertEquals(EditorTool.LASSO, reloaded.activeTool)
+            assertEquals(ConnectorStyle.ORTHOGONAL, reloaded.connectorStyle)
+            assertEquals(LassoMode.RECTANGLE, reloaded.lassoMode)
+            assertFalse(reloaded.showMinimap)
+            assertTrue(reloaded.isFocusMode)
+            assertTrue(reloaded.rulerVisible)
+            assertEquals(45f, reloaded.rulerAngleDeg, 1e-3f)
+            assertTrue(reloaded.zoomWindowOpen)
+            assertFalse(reloaded.bookshelfGridView)
+            assertEquals(NoteSortMode.TITLE_ASC, reloaded.bookshelfSortMode)
+            assertFalse(reloaded.bookshelfSidebarOpen)
+            assertTrue(reloaded.phoneToolbarCollapsed)
+            assertEquals(PaperBackground.EYE_CARE_GREEN, reloaded.newNotePaper)
+            assertEquals(GridPattern.SMALL_WAVE, reloaded.newNoteGrid)
+            assertEquals(44f, reloaded.newNoteGridSpacing, 1e-3f)
+            assertEquals(0.72f, reloaded.newNoteGridOpacity, 1e-3f)
+            assertEquals(5, reloaded.newNotePageCount)
+            assertFalse(reloaded.newNoteShowFooter)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun splitScreenRefitAdaptsWidthAndPreservesVerticalReadingAnchor() {
+        val doc = NoteDocument(
+            mode = NoteMode.PAGED,
+            pagePreset = PagePreset.FULL_LANDSCAPE,
+            customPageWidth = 1280f,
+            customPageHeight = 800f,
+            pageCount = 4
+        )
+        // User scrolled to page 2 (worldY ~ 1800) on full MatePad screen (2560x1600, scale = 2.0)
+        val fullVp = ViewportTransform(tx = 0.0, ty = 1600.0 * 0.25 - 1800.0 * 2.0, scale = 2.0)
+        val anchorBefore = fullVp.screenToWorldY(1600f * 0.25f)
+        assertEquals(1800f, anchorBefore, 1e-2f)
+
+        // Transition into 50/50 split screen (1260x1600) side-by-side with another app
+        val splitVp = PagedNotebookPolicy.computeSplitScreenRefitViewport(
+            doc = doc,
+            currentViewport = fullVp,
+            oldWidth = 2560,
+            oldHeight = 1600,
+            newWidth = 1260,
+            newHeight = 1600
+        )
+        assertEquals(1260.0, doc.effectivePageWidth() * splitVp.scale, 1.0)
+        assertEquals(0.0, splitVp.tx, 1.0)
+        assertEquals(anchorBefore, splitVp.screenToWorldY(1600f * 0.25f), 2.0f)
+
+        // Transition onto portrait phone (1080x2400)
+        val phoneVp = PagedNotebookPolicy.computeSplitScreenRefitViewport(
+            doc = doc,
+            currentViewport = splitVp,
+            oldWidth = 1260,
+            oldHeight = 1600,
+            newWidth = 1080,
+            newHeight = 2400
+        )
+        assertEquals(1080.0, doc.effectivePageWidth() * phoneVp.scale, 1.0)
+        assertEquals(0.0, phoneVp.tx, 1.0)
     }
 }

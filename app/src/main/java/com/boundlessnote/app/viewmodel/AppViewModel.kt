@@ -33,6 +33,7 @@ import com.boundlessnote.app.model.LayerItem
 import com.boundlessnote.app.model.LibraryIndex
 import com.boundlessnote.app.model.NoteDocument
 import com.boundlessnote.app.model.NoteMode
+import com.boundlessnote.app.model.NoteSortMode
 import com.boundlessnote.app.model.NoteSummary
 import com.boundlessnote.app.model.PagePreset
 import com.boundlessnote.app.model.PaperBackground
@@ -58,6 +59,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -67,12 +70,6 @@ enum class BookshelfFilter {
     FAVORITES,
     TRASH,
     FOLDER
-}
-
-enum class NoteSortMode(val displayName: String) {
-    UPDATED_DESC("最近修改"),
-    CREATED_DESC("最新创建"),
-    TITLE_ASC("按名称")
 }
 
 data class OpenNoteTab(
@@ -90,20 +87,14 @@ data class AppUiState(
     val selectedTag: String? = null,
     val searchQuery: String = "",
     val globalSearchHits: List<DocumentSearchHit> = emptyList(),
-    val isGridView: Boolean = true,
-    val sortMode: NoteSortMode = NoteSortMode.UPDATED_DESC,
     val openTabs: List<OpenNoteTab> = emptyList(),
     val activeTabIndex: Int = -1,
     val activeTool: EditorTool = EditorTool.PEN,
-    val connectorStyle: ConnectorStyle = ConnectorStyle.CURVED,
     val pendingConnectorFromId: String? = null,
     val selectedNodeId: String? = null,
     val croppingImageId: String? = null,
     val cropWorldRect: WorldRect? = null,
-    val isFocusMode: Boolean = false,
-    val showMinimap: Boolean = true,
     val rulerState: RulerState = RulerState(),
-    val zoomWindowOpen: Boolean = false,
     val zoomBoxWorld: WorldRect = WorldRect(80f, 120f, 520f, 290f),
     val zoomLineStartX: Float = 80f,
     val audioState: AudioPlaybackState = AudioPlaybackState(),
@@ -124,6 +115,30 @@ data class AppUiState(
 
     val preferences: AppPreferences
         get() = library.preferences
+
+    val isGridView: Boolean
+        get() = preferences.bookshelfGridView
+
+    val sortMode: NoteSortMode
+        get() = preferences.bookshelfSortMode
+
+    val bookshelfSidebarOpen: Boolean
+        get() = preferences.bookshelfSidebarOpen
+
+    val connectorStyle: ConnectorStyle
+        get() = preferences.connectorStyle
+
+    val isFocusMode: Boolean
+        get() = preferences.isFocusMode
+
+    val showMinimap: Boolean
+        get() = preferences.showMinimap
+
+    val zoomWindowOpen: Boolean
+        get() = preferences.zoomWindowOpen
+
+    val phoneToolbarCollapsed: Boolean
+        get() = preferences.phoneToolbarCollapsed
 
     val activePenSlot: PenSlot
         get() = preferences.penSlots.getOrElse(preferences.activePenSlotIndex) {
@@ -187,6 +202,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var thumbnailThrottleJob: Job? = null
     private var searchJob: Job? = null
     private var audioTickerJob: Job? = null
+    private val prefsSaveMutex = Mutex()
     private var previousToolBeforeEraser: EditorTool = EditorTool.PEN
 
     init {
@@ -199,7 +215,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
-            _uiState.update { it.copy(library = lib) }
+            val savedPrefs = lib.preferences
+            val restoredTool = if (savedPrefs.activeTool == EditorTool.EYEDROPPER) EditorTool.PEN else savedPrefs.activeTool
+            if (restoredTool != EditorTool.ERASER) {
+                previousToolBeforeEraser = restoredTool
+            }
+            _uiState.update { state ->
+                state.copy(
+                    library = lib,
+                    activeTool = restoredTool,
+                    rulerState = state.rulerState.copy(
+                        visible = savedPrefs.rulerVisible,
+                        angleDeg = savedPrefs.rulerAngleDeg
+                    )
+                )
+            }
         }
     }
 
@@ -254,11 +284,43 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleGridView() {
-        _uiState.update { it.copy(isGridView = !it.isGridView) }
+        val prefs = _uiState.value.preferences
+        updatePreferences(prefs.copy(bookshelfGridView = !prefs.bookshelfGridView))
     }
 
     fun setSortMode(mode: NoteSortMode) {
-        _uiState.update { it.copy(sortMode = mode) }
+        updatePreferences(_uiState.value.preferences.copy(bookshelfSortMode = mode))
+    }
+
+    fun setBookshelfSidebarOpen(open: Boolean) {
+        updatePreferences(_uiState.value.preferences.copy(bookshelfSidebarOpen = open))
+    }
+
+    fun togglePhoneToolbarCollapsed() {
+        val prefs = _uiState.value.preferences
+        updatePreferences(prefs.copy(phoneToolbarCollapsed = !prefs.phoneToolbarCollapsed))
+    }
+
+    fun saveNewNoteDefaults(
+        paper: PaperBackground,
+        grid: GridPattern,
+        preset: PagePreset,
+        gridSpacing: Float,
+        gridOpacity: Float,
+        pageCount: Int,
+        showFooter: Boolean
+    ) {
+        updatePreferences(
+            _uiState.value.preferences.copy(
+                newNotePaper = paper,
+                newNoteGrid = grid,
+                newNotePreset = preset,
+                newNoteGridSpacing = gridSpacing.coerceIn(18f, 72f),
+                newNoteGridOpacity = gridOpacity.coerceIn(0.35f, 1.45f),
+                newNotePageCount = pageCount.coerceIn(1, 30),
+                newNoteShowFooter = showFooter
+            )
+        )
     }
 
     fun createAndOpenNote(
@@ -347,7 +409,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { state ->
             val newTabs = state.openTabs + OpenNoteTab(document = doc)
             state.copy(
-                library = updatedLib,
+                library = updatedLib.copy(preferences = state.preferences),
                 openTabs = newTabs,
                 activeTabIndex = newTabs.lastIndex,
                 inEditor = true,
@@ -389,8 +451,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     openTabs = emptyList(),
                     activeTabIndex = -1,
                     inEditor = false,
-                    isFocusMode = false,
-                    zoomWindowOpen = false,
                     selectedNodeId = null,
                     croppingImageId = null,
                     cropWorldRect = null
@@ -414,9 +474,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 inEditor = false,
-                isFocusMode = false,
                 pendingConnectorFromId = null,
-                zoomWindowOpen = false,
                 selectedNodeId = null,
                 croppingImageId = null,
                 cropWorldRect = null
@@ -434,7 +492,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     if (tab.document.id == noteId) tab.copy(document = tab.document.copy(title = trimmed))
                     else tab
                 }
-                state.copy(library = lib, openTabs = tabs)
+                state.copy(library = lib.copy(preferences = state.preferences), openTabs = tabs)
             }
         }
     }
@@ -443,14 +501,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val currentFav = _uiState.value.library.notes.firstOrNull { it.id == noteId }?.isFavorite ?: false
         viewModelScope.launch(Dispatchers.IO) {
             val lib = repository.updateNoteMetadata(noteId, isFavorite = !currentFav)
-            _uiState.update { it.copy(library = lib) }
+            _uiState.update { it.copy(library = lib.copy(preferences = it.preferences)) }
         }
     }
 
     fun moveNoteToFolder(noteId: String, folderId: String?) {
         viewModelScope.launch(Dispatchers.IO) {
             val lib = repository.updateNoteMetadata(noteId, folderId = folderId, updateFolder = true)
-            _uiState.update { it.copy(library = lib) }
+            _uiState.update { it.copy(library = lib.copy(preferences = it.preferences)) }
             postMessage("已移动到目标文件夹")
         }
     }
@@ -462,7 +520,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val filteredTabs = state.openTabs.filterNot { it.document.id == noteId }
                 val nextIdx = if (filteredTabs.isEmpty()) -1 else state.activeTabIndex.coerceAtMost(filteredTabs.lastIndex)
                 state.copy(
-                    library = lib,
+                    library = lib.copy(preferences = state.preferences),
                     openTabs = filteredTabs,
                     activeTabIndex = nextIdx,
                     inEditor = state.inEditor && filteredTabs.isNotEmpty()
@@ -475,7 +533,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun restoreNoteFromTrash(noteId: String) {
         viewModelScope.launch(Dispatchers.IO) {
             val lib = repository.updateNoteMetadata(noteId, isTrashed = false)
-            _uiState.update { it.copy(library = lib) }
+            _uiState.update { it.copy(library = lib.copy(preferences = it.preferences)) }
             postMessage("已恢复笔记")
         }
     }
@@ -483,7 +541,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteNotePermanently(noteId: String) {
         viewModelScope.launch(Dispatchers.IO) {
             val lib = repository.deleteNotePermanently(noteId)
-            _uiState.update { it.copy(library = lib) }
+            _uiState.update { it.copy(library = lib.copy(preferences = it.preferences)) }
             postMessage("已彻底删除")
         }
     }
@@ -491,7 +549,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun createFolder(name: String) {
         viewModelScope.launch(Dispatchers.IO) {
             val lib = repository.createFolder(name)
-            _uiState.update { it.copy(library = lib) }
+            _uiState.update { it.copy(library = lib.copy(preferences = it.preferences)) }
         }
     }
 
@@ -501,7 +559,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { state ->
                 val resetFilter = if (state.selectedFolderId == folderId) BookshelfFilter.ALL else state.bookshelfFilter
                 state.copy(
-                    library = lib,
+                    library = lib.copy(preferences = state.preferences),
                     bookshelfFilter = resetFilter,
                     selectedFolderId = if (state.selectedFolderId == folderId) null else state.selectedFolderId
                 )
@@ -527,6 +585,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 openTabs = tabs,
                 pendingConnectorFromId = if (tool == EditorTool.CONNECTOR) state.pendingConnectorFromId else null
             )
+        }
+        if (tool != EditorTool.EYEDROPPER && _uiState.value.preferences.activeTool != tool) {
+            updatePreferences(_uiState.value.preferences.copy(activeTool = tool))
         }
     }
 
@@ -713,52 +774,65 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleFocusMode() {
-        _uiState.update { it.copy(isFocusMode = !it.isFocusMode) }
+        val next = !_uiState.value.preferences.isFocusMode
+        updatePreferences(_uiState.value.preferences.copy(isFocusMode = next))
     }
 
     fun toggleMinimap() {
-        _uiState.update { it.copy(showMinimap = !it.showMinimap) }
+        val next = !_uiState.value.preferences.showMinimap
+        updatePreferences(_uiState.value.preferences.copy(showMinimap = next))
     }
 
     fun setConnectorStyle(style: ConnectorStyle) {
-        _uiState.update { it.copy(connectorStyle = style) }
+        updatePreferences(_uiState.value.preferences.copy(connectorStyle = style))
     }
 
     // Virtual Ruler
     fun toggleRuler(centerWx: Float? = null, centerWy: Float? = null) {
+        var nextVisible = false
+        var angleDeg = 0f
         _uiState.update { state ->
-            val nextVisible = !state.rulerState.visible
+            nextVisible = !state.rulerState.visible
             val updated = if (nextVisible && centerWx != null && centerWy != null) {
                 state.rulerState.copy(visible = true, centerX = centerWx, centerY = centerWy)
             } else {
                 state.rulerState.copy(visible = nextVisible)
             }
+            angleDeg = updated.angleDeg
             state.copy(rulerState = updated)
         }
+        updatePreferences(_uiState.value.preferences.copy(rulerVisible = nextVisible, rulerAngleDeg = angleDeg))
     }
 
     fun updateRulerState(ruler: RulerState) {
+        val prevPrefs = _uiState.value.preferences
         _uiState.update { it.copy(rulerState = ruler) }
+        if (prevPrefs.rulerVisible != ruler.visible || kotlin.math.abs(prevPrefs.rulerAngleDeg - ruler.angleDeg) >= 0.5f) {
+            updatePreferences(prevPrefs.copy(rulerVisible = ruler.visible, rulerAngleDeg = ruler.angleDeg))
+        }
     }
 
     // Zoom Writing Window
     fun toggleZoomWindow(centerWx: Float? = null, centerWy: Float? = null) {
+        val nextOpen = !_uiState.value.preferences.zoomWindowOpen
+        if (!nextOpen) {
+            updatePreferences(_uiState.value.preferences.copy(zoomWindowOpen = false))
+            return
+        }
+        val scale = _uiState.value.preferences.zoomWindowScale.coerceIn(1.8f, 4.0f)
+        val boxW = 920f / scale
+        val boxH = 260f / scale
+        val cx = centerWx ?: 320f
+        val cy = centerWy ?: 240f
+        val x0 = cx - boxW * 0.5f
+        val y0 = cy - boxH * 0.5f
         _uiState.update { state ->
-            val nextOpen = !state.zoomWindowOpen
-            if (!nextOpen) return@update state.copy(zoomWindowOpen = false)
-            val scale = state.preferences.zoomWindowScale.coerceIn(1.8f, 4.0f)
-            val boxW = 920f / scale
-            val boxH = 260f / scale
-            val cx = centerWx ?: 320f
-            val cy = centerWy ?: 240f
-            val x0 = cx - boxW * 0.5f
-            val y0 = cy - boxH * 0.5f
             state.copy(
-                zoomWindowOpen = true,
                 zoomBoxWorld = WorldRect(x0, y0, x0 + boxW, y0 + boxH),
                 zoomLineStartX = x0
             )
         }
+        updatePreferences(_uiState.value.preferences.copy(zoomWindowOpen = true))
     }
 
     fun moveZoomBoxTo(x0: Float, y0: Float) {
@@ -822,7 +896,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun updatePreferences(newPrefs: AppPreferences) {
         _uiState.update { it.copy(library = it.library.copy(preferences = newPrefs)) }
         viewModelScope.launch(Dispatchers.IO) {
-            repository.updatePreferences(newPrefs)
+            prefsSaveMutex.withLock {
+                // Always write the latest in-memory preferences snapshot so out-of-order writes can never revert settings!
+                repository.updatePreferences(_uiState.value.preferences)
+            }
         }
     }
 
@@ -1639,7 +1716,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch(Dispatchers.IO) {
             val lib = repository.addSticker(sticker)
-            _uiState.update { it.copy(library = lib) }
+            _uiState.update { it.copy(library = lib.copy(preferences = it.preferences)) }
             postMessage("已收藏到贴纸库：${sticker.name}")
         }
     }
@@ -1661,7 +1738,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteSticker(stickerId: String) {
         viewModelScope.launch(Dispatchers.IO) {
             val lib = repository.deleteSticker(stickerId)
-            _uiState.update { it.copy(library = lib) }
+            _uiState.update { it.copy(library = lib.copy(preferences = it.preferences)) }
         }
     }
 
@@ -1753,7 +1830,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 runCatching { exportImportManager.importBnoteArchive(uri) }.getOrNull()
             }
             val lib = withContext(Dispatchers.IO) { repository.loadOrSeedLibrary() }
-            _uiState.update { it.copy(isBusy = false, library = lib) }
+            _uiState.update { it.copy(isBusy = false, library = lib.copy(preferences = it.preferences)) }
             if (doc != null) {
                 openDocumentInTab(doc, lib)
                 postMessage("已导入笔记：${doc.title}")
@@ -1830,7 +1907,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val doc = _uiState.value.activeDocument ?: return
         withContext(Dispatchers.IO) {
             val lib = repository.saveDocument(doc)
-            _uiState.update { it.copy(library = lib) }
+            _uiState.update { it.copy(library = lib.copy(preferences = it.preferences)) }
         }
     }
 
@@ -1839,7 +1916,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         withContext(Dispatchers.IO) {
             runCatching { exportImportManager.renderAndSaveThumbnail(doc) }
             val lib = repository.bumpThumbnailVersion(doc.id)
-            _uiState.update { it.copy(library = lib) }
+            _uiState.update { it.copy(library = lib.copy(preferences = it.preferences)) }
         }
     }
 }

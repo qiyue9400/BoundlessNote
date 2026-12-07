@@ -201,8 +201,8 @@ fun PenSettingsPopover(
         shadowElevation = 14.dp,
         tintBoost = 1.08f,
         modifier = modifier
+            .widthIn(max = 272.dp)
             .fillMaxWidth()
-            .widthIn(max = 284.dp)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
     ) {
         Column(
@@ -442,8 +442,8 @@ fun TapeSettingsPopover(
         shadowElevation = 14.dp,
         tintBoost = 1.08f,
         modifier = modifier
+            .widthIn(max = 248.dp)
             .fillMaxWidth()
-            .widthIn(max = 264.dp)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
     ) {
         Column(
@@ -539,8 +539,8 @@ fun EraserSettingsPopover(
         shadowElevation = 14.dp,
         tintBoost = 1.08f,
         modifier = modifier
+            .widthIn(max = 244.dp)
             .fillMaxWidth()
-            .widthIn(max = 260.dp)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
     ) {
         Column(
@@ -1178,9 +1178,9 @@ fun PaperSettingsDialog(
                 shadowElevation = 22.dp,
                 tintBoost = 1.12f,
                 modifier = Modifier
-                    .fillMaxWidth(0.90f)
-                    .widthIn(max = 940.dp)
-                    .padding(vertical = 18.dp)
+                    .padding(horizontal = 16.dp, vertical = 18.dp)
+                    .widthIn(max = 880.dp)
+                    .fillMaxWidth()
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
             ) {
             BoxWithConstraints(modifier = Modifier.padding(22.dp)) {
@@ -1403,9 +1403,9 @@ fun PageNavigatorDialog(
                 shadowElevation = 22.dp,
                 tintBoost = 1.12f,
                 modifier = Modifier
-                    .fillMaxWidth(0.92f)
-                    .widthIn(max = 980.dp)
-                    .padding(vertical = 20.dp)
+                    .padding(horizontal = 16.dp, vertical = 20.dp)
+                    .widthIn(max = 920.dp)
+                    .fillMaxWidth()
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
             ) {
             BoxWithConstraints(modifier = Modifier.padding(20.dp)) {
@@ -2173,8 +2173,8 @@ fun RecentPhotosPopover(
         shadowElevation = 14.dp,
         tintBoost = 1.08f,
         modifier = modifier
+            .widthIn(max = 288.dp)
             .fillMaxWidth()
-            .widthIn(max = 304.dp)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
     ) {
         Column(
@@ -2241,8 +2241,9 @@ fun QuickInsertDialog(
                 shadowElevation = 20.dp,
                 tintBoost = 1.12f,
                 modifier = Modifier
-                    .fillMaxWidth(0.84f)
-                    .widthIn(max = 460.dp)
+                    .padding(horizontal = 16.dp)
+                    .widthIn(max = 400.dp)
+                    .fillMaxWidth()
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
             ) {
             Column(

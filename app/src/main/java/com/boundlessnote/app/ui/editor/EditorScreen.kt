@@ -1067,8 +1067,24 @@ fun EditorScreen(
             )
         }
 
-        var popoverW by remember { mutableIntStateOf(0) }
-        var popoverH by remember { mutableIntStateOf(0) }
+        val activePopoverKey = when {
+            showPenPopover -> "pen"
+            showEraserPopover -> "eraser"
+            showTapePopover -> "tape"
+            showRecentPhotosPopover -> "photos"
+            showToolbarScalePopover -> "scale"
+            else -> "none"
+        }
+        val activePopoverDefaultWDp = when (activePopoverKey) {
+            "pen" -> 272.dp
+            "eraser" -> 244.dp
+            "tape" -> 248.dp
+            "photos" -> 288.dp
+            "scale" -> 244.dp
+            else -> 264.dp
+        }
+        var popoverW by remember(activePopoverKey) { mutableIntStateOf(0) }
+        var popoverH by remember(activePopoverKey) { mutableIntStateOf(0) }
         val popoverMaxHeight = (maxHeight * 0.54f).coerceAtLeast(180.dp)
         val popoverAnchorModifier = if (isPhoneLayout) {
             Modifier
@@ -1076,11 +1092,14 @@ fun EditorScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 10.dp, vertical = 8.dp)
                 .padding(bottom = phoneBottomDockOffset)
+                .widthIn(max = (maxWidth - 20.dp).coerceAtLeast(220.dp))
                 .heightIn(max = popoverMaxHeight)
         } else {
             val gapPx = with(density) { 8.dp.toPx() }
-            val estW = if (popoverW > 0) popoverW.toFloat() else with(density) { 280.dp.toPx() }
-            val estH = if (popoverH > 0) popoverH.toFloat() else with(density) { 190.dp.toPx() }
+            val maxAllowedW = (containerWPx - marginPx * 2f).coerceAtLeast(200f)
+            val defaultWPx = with(density) { activePopoverDefaultWDp.toPx() }.coerceAtMost(maxAllowedW)
+            val estW = if (popoverW > 0) popoverW.toFloat() else defaultWPx
+            val estH = if (popoverH > 0) popoverH.toFloat() else with(density) { 175.dp.toPx() }
             val safeMinX = marginPx
             val safeMaxX = (containerWPx - estW - marginPx).coerceAtLeast(safeMinX)
             val safeMinY = statusBarPx + marginPx
@@ -1118,6 +1137,7 @@ fun EditorScreen(
                     popoverW = it.width
                     popoverH = it.height
                 }
+                .widthIn(max = (maxWidth - 20.dp).coerceAtLeast(220.dp))
                 .heightIn(max = popoverMaxHeight)
         }
 
@@ -2455,8 +2475,8 @@ private fun ToolbarScalePopover(
         shadowElevation = 14.dp,
         tintBoost = 1.08f,
         modifier = modifier
+            .widthIn(max = 244.dp)
             .fillMaxWidth()
-            .widthIn(max = 258.dp)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
     ) {
         Column(

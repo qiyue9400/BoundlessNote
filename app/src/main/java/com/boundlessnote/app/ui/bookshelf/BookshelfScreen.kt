@@ -1175,9 +1175,9 @@ private fun CreateNoteTemplateDialog(
                 shadowElevation = 22.dp,
                 tintBoost = 1.14f,
                 modifier = Modifier
-                    .fillMaxWidth(0.92f)
-                    .widthIn(max = 960.dp)
-                    .padding(vertical = 18.dp)
+                    .padding(horizontal = 16.dp, vertical = 18.dp)
+                    .widthIn(max = 900.dp)
+                    .fillMaxWidth()
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
             ) {
             BoxWithConstraints(modifier = Modifier.padding(22.dp)) {
